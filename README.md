@@ -86,3 +86,5 @@ python worker.py
 - If no opportunities show up, it may simply mean there are no arbs right now.
 - Reduce filters: `min_roi=0` and `max_age_seconds=120`.
 - Check worker logs for provider errors (API key, rate limits, wrong sport key).
+
+SportsArb - vedantath
