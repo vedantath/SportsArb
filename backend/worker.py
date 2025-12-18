@@ -1,0 +1,175 @@
+from __future__ import annotations
+import asyncio
+from datetime import datetime, timedelta, timezone
+from sqlmodel import Session, select
+
+from app.db import engine, init_db
+from app.settings import settings
+from app.provider_oddsapi import OddsProvider
+from app import crud
+from app.models import Market, Outcome, OddsLatest, Event, Opportunity, OpportunityLeg
+from app.arb_math import inverse_sum, arb_roi_percent
+
+#not timezone aware yet
+def utcnow_naive() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+def _is_fresh(dt: datetime, max_age_seconds: int) -> bool:
+    return (utcnow_naive() - dt).total_seconds() <= max_age_seconds
+
+async def ingest_once(provider: OddsProvider) -> None:
+    sport_keys = [s.strip() for s in settings.SPORT_KEYS.split(",") if s.strip()]
+    for sport_key in sport_keys:
+        try:
+            raw_events = await provider.fetch_odds_for_sport(sport_key)
+        except Exception as e:
+            print(f"[ingest] fetch failed sport={sport_key}: {e}")
+            continue
+
+        with Session(engine) as session:
+            for raw in raw_events:
+                try:
+                    norm = provider.normalize_payload(sport_key, raw)
+                except Exception as e:
+                    print(f"[ingest] normalize error: {e}")
+                    continue
+
+                ev = crud.upsert_event(session, norm["event"])
+
+                for book in norm["books"]:
+                    b = crud.upsert_book(session, book_key=book["book_key"], title=book["title"])
+
+                    for m in book["markets"]:
+                        market = crud.upsert_market(session, event_id=ev.id, market_key=m["market_key"], line=m.get("line"))
+
+                        for o in m["outcomes"]:
+                            out = crud.upsert_outcome(session, market_id=market.id, outcome_key=o["outcome_key"], label=o["label"])
+                            crud.upsert_latest_odds(
+                                session,
+                                outcome_id=out.id,
+                                book_id=b.id,
+                                odds_decimal=o["odds_decimal"],
+                                last_update=m.get("market_last_update") or utcnow_naive(),
+                            )
+
+        print(f"[ingest] sport={sport_key} events={len(raw_events)}")
+        
+        
+def _delete_opportunity_for_market(session: Session, market_id):
+    opp = session.exec(select(Opportunity).where(Opportunity.market_id == market_id)).first()
+    if not opp:
+        return
+
+    # 1) delete legs first and COMMIT (forces FK-safe ordering)
+    legs = session.exec(
+        select(OpportunityLeg).where(OpportunityLeg.opportunity_id == opp.id)
+    ).all()
+
+    for leg in legs:
+        session.delete(leg)
+
+    session.commit()
+
+    # 2) now delete the opportunity and COMMIT
+    session.delete(opp)
+    session.commit()
+
+
+
+        
+
+def compute_arbs_once() -> None:
+    max_age = settings.MAX_QUOTE_AGE_SECONDS
+    min_roi = settings.MIN_ROI_PERCENT
+
+    with Session(engine) as session:
+        markets = session.exec(select(Market).where(Market.market_key == "h2h")).all()
+
+        for market in markets:
+            # 1) Skip started games (and remove stale opps)
+            event = session.get(Event, market.event_id)
+            if event and event.commence_time <= utcnow_naive():
+                _delete_opportunity_for_market(session, market.id)
+                continue
+
+            outcomes = session.exec(select(Outcome).where(Outcome.market_id == market.id)).all()
+            if not outcomes:
+                _delete_opportunity_for_market(session, market.id)
+                continue
+
+            by_key = {o.outcome_key: o for o in outcomes}
+            if "home" not in by_key or "away" not in by_key:
+                _delete_opportunity_for_market(session, market.id)
+                continue
+
+            legs = []
+            best_odds = {}
+            best_quotes = {}
+
+            # 2) Pick best fresh odds for home/away
+            for outcome_key in ["home", "away"]:
+                o = by_key[outcome_key]
+                quotes = session.exec(select(OddsLatest).where(OddsLatest.outcome_id == o.id)).all()
+                quotes = [q for q in quotes if _is_fresh(q.updated_at, max_age)]
+
+                if not quotes:
+                    _delete_opportunity_for_market(session, market.id)
+                    best_odds = {}
+                    break
+
+                best = max(quotes, key=lambda q: q.odds_decimal)
+                best_odds[outcome_key] = best.odds_decimal
+                best_quotes[outcome_key] = best
+                legs.append((o.id, best.book_id, best.odds_decimal))
+
+            if not best_odds:
+                continue
+
+            # 3) Extra safety: timestamps close (otherwise delete)
+            home_quote = best_quotes.get("home")
+            away_quote = best_quotes.get("away")
+            if not home_quote or not away_quote:
+                _delete_opportunity_for_market(session, market.id)
+                continue
+
+            time_diff = abs((home_quote.updated_at - away_quote.updated_at).total_seconds())
+            if time_diff > 180:
+                _delete_opportunity_for_market(session, market.id)
+                continue
+
+            # 4) Arb check
+            s = inverse_sum(list(best_odds.values()))
+            if s >= 1.0:
+                _delete_opportunity_for_market(session, market.id)
+                continue
+
+            roi = arb_roi_percent(list(best_odds.values()))
+            if roi < min_roi:
+                _delete_opportunity_for_market(session, market.id)
+                continue
+
+            # 5) Store current arb
+            crud.upsert_opportunity(session, market_id=market.id, roi_percent=roi, sum_inverse=s, legs=legs)
+
+
+def main():
+    init_db()
+    provider = OddsProvider()
+
+    if not settings.ODDS_API_KEY:
+        print("ERROR: ODDS_API_KEY is empty. Set it in backend/.env")
+        return
+
+    print("[worker] starting... poll=", settings.POLL_INTERVAL_SECONDS, "s")
+    while True:
+        try:
+            asyncio.run(ingest_once(provider))
+            compute_arbs_once()
+        except Exception as e:
+            print("[worker] loop error:", e)
+        finally:
+            import time
+            time.sleep(settings.POLL_INTERVAL_SECONDS)
+
+if __name__ == "__main__":
+    main()

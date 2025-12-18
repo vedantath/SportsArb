@@ -1,0 +1,111 @@
+from __future__ import annotations
+from fastapi import FastAPI, Depends, HTTPException, Query
+from sqlmodel import Session, select
+import uuid
+
+from .db import engine, init_db
+from .crud import list_opportunities, get_opportunity_detail
+from .schemas import OpportunityOut, OpportunityDetailOut, OpportunityLegOut, CalcStakesIn, CalcStakesOut
+from .arb_math import calc_stakes
+from .models import OpportunityLeg, Book, Outcome, Market, Event
+
+from fastapi.middleware.cors import CORSMiddleware
+
+app = FastAPI(title="Arbitrage MVP API", version="0.1.0")
+
+@app.on_event("startup")
+def _startup():
+    init_db()
+
+def get_session():
+    with Session(engine) as session:
+        yield session
+
+@app.get("/health")
+def health():
+    return {"ok": True}
+
+@app.get("/opportunities", response_model=list[OpportunityOut])
+def opportunities(
+    min_roi: float = Query(0.0, description="Minimum ROI percent"),
+    sport_key: str | None = Query(None),
+    max_age_seconds: int | None = Query(None),
+    session: Session = Depends(get_session),
+):
+    rows = list_opportunities(session, min_roi=min_roi, sport_key=sport_key, max_age_seconds=max_age_seconds)
+    out: list[OpportunityOut] = []
+    for (opp, market, event) in rows:
+        out.append(OpportunityOut(
+            id=opp.id,
+            market_id=opp.market_id,
+            roi_percent=opp.roi_percent,
+            sum_inverse=opp.sum_inverse,
+            updated_at=opp.updated_at,
+            sport_key=event.sport_key,
+            commence_time=event.commence_time,
+            home_team=event.home_team,
+            away_team=event.away_team,
+            market_key=market.market_key,
+        ))
+    return out
+
+@app.get("/opportunities/{opp_id}", response_model=OpportunityDetailOut)
+def opportunity_detail(opp_id: uuid.UUID, session: Session = Depends(get_session)):
+    res = get_opportunity_detail(session, opp_id)
+    if not res:
+        raise HTTPException(status_code=404, detail="Opportunity not found")
+    opp, market, event, legs = res
+
+    opp_out = OpportunityOut(
+        id=opp.id,
+        market_id=opp.market_id,
+        roi_percent=opp.roi_percent,
+        sum_inverse=opp.sum_inverse,
+        updated_at=opp.updated_at,
+        sport_key=event.sport_key if event else "",
+        commence_time=event.commence_time if event else None,
+        home_team=event.home_team if event else "",
+        away_team=event.away_team if event else "",
+        market_key=market.market_key if market else "",
+    )
+    
+    rows = session.exec(
+        select(OpportunityLeg, Outcome, Book)
+        .join(Outcome, Outcome.id == OpportunityLeg.outcome_id)
+        .join(Book, Book.id == OpportunityLeg.book_id)
+        .where(OpportunityLeg.opportunity_id == opp.id)
+    ).all()
+
+    legs_out = []
+    for leg, outcome, book in rows:
+        # Book model might use .key or .book_key depending on your codebase
+        book_key = getattr(book, "key", None) or getattr(book, "book_key", None) or ""
+
+        legs_out.append(
+            OpportunityLegOut(
+                outcome_id=leg.outcome_id,
+                outcome_key=outcome.outcome_key,
+                outcome_label=outcome.label,
+                book_id=leg.book_id,
+                book_key=book_key,
+                book_title=book.title,
+                odds_decimal=leg.odds_decimal,
+            )
+        )
+
+    return OpportunityDetailOut(opportunity=opp_out, legs=legs_out)
+
+@app.post("/calc-stakes", response_model=CalcStakesOut)
+def calc_stakes_endpoint(payload: CalcStakesIn):
+    stakes = calc_stakes(payload.total_stake, payload.odds_by_outcome)
+    # round for display
+    stakes = {k: round(v, 2) for k, v in stakes.items()}
+    return CalcStakesOut(stakes_by_outcome=stakes)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:3000"],  # dev web
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
