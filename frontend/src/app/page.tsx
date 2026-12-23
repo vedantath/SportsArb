@@ -1,0 +1,99 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import type { Opportunity, Sport } from "@/types/arbitrage";
+import { fetchOpportunities } from "@/lib/api";
+import { mockOpportunities } from "@/data/mockOpportunities";
+import { Header } from "@/components/Header";
+import { StatsBar } from "@/components/StatsBar";
+import { FilterBar } from "@/components/FilterBar";
+import { OpportunityCard } from "@/components/OpportunityCard";
+import { StakeCalculator } from "@/components/StakeCalculator";
+import { EmptyState } from "@/components/EmptyState";
+import { usePersistedState } from "@/hooks/usePersistedState";
+
+const REFRESH_MS = 30_000;
+
+export default function Page() {
+  const [opportunities, setOpportunities] = useState<Opportunity[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [sport, setSport] = useState<Sport | "all">("all");
+  const [minRoi, setMinRoi] = usePersistedState<number>("sportsarb:minRoi", 0);
+
+  const load = useCallback(async (signal?: AbortSignal) => {
+    // Preview the UI with sample data: http://localhost:3000/?demo=1 (dev only)
+    if (process.env.NODE_ENV !== "production" && new URLSearchParams(window.location.search).has("demo")) {
+      setOpportunities(mockOpportunities);
+      setError(null);
+      setLoading(false);
+      return;
+    }
+    try {
+      const data = await fetchOpportunities(signal);
+      setOpportunities(data);
+      setError(null);
+    } catch (e) {
+      if ((e as Error).name === "AbortError") return;
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    load(controller.signal);
+    const id = setInterval(() => load(controller.signal), REFRESH_MS);
+    return () => {
+      controller.abort();
+      clearInterval(id);
+    };
+  }, [load]);
+
+  const filtered = useMemo(
+    () => opportunities.filter((o) => (sport === "all" || o.sport === sport) && o.roi >= minRoi),
+    [opportunities, sport, minRoi],
+  );
+
+  // Look the selection up by id so it follows refreshes (and clears if the arb disappears).
+  const selected = selectedId ? opportunities.find((o) => o.id === selectedId) ?? null : null;
+
+  return (
+    <div className="min-h-screen">
+      <Header opportunityCount={opportunities.length} />
+      <main className="container mx-auto px-4 py-6">
+        {selected ? (
+          <StakeCalculator opportunity={selected} onBack={() => setSelectedId(null)} />
+        ) : (
+          <>
+            <StatsBar opportunities={filtered} />
+            <FilterBar
+              selectedSport={sport}
+              onSportChange={setSport}
+              minRoi={minRoi}
+              onMinRoiChange={setMinRoi}
+            />
+            {error && (
+              <div className="glass-card rounded-xl p-4 mb-6 text-sm text-[hsl(var(--warning))]">
+                Couldn&apos;t reach the API ({error}). Is the backend running on port 8000? Retrying every 30s.
+              </div>
+            )}
+            {loading ? (
+              <p className="text-center text-muted-foreground py-16">Loading opportunities…</p>
+            ) : filtered.length === 0 && !error ? (
+              <EmptyState />
+            ) : (
+              <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+                {filtered.map((o) => (
+                  <OpportunityCard key={o.id} opportunity={o} onSelect={(x) => setSelectedId(x.id)} />
+                ))}
+              </div>
+            )}
+          </>
+        )}
+      </main>
+    </div>
+  );
+}
