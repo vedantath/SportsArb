@@ -1,16 +1,5 @@
 from datetime import datetime, timedelta
-from types import SimpleNamespace
-
-import pytest
-from sqlalchemy.pool import StaticPool
-from sqlmodel import SQLModel, Session, create_engine, select
-
-import worker
-from app import demo_feed
-from app.demo_feed import FIXTURES, demo_kickoff, demo_quotes
-from app.event_filters import find_conditional_event_ids
-from app.models import Event, Opportunity
-from app.sources import DEMO_PROVIDER
+from app.demo_feed import FIXTURES, demo_kickoff, demo_opportunities, demo_quotes
 
 T0 = datetime(2026, 12, 23, 0, 0)
 
@@ -67,44 +56,32 @@ def test_kickoff_always_in_the_future_and_within_a_day():
             assert timedelta(minutes=30) < k - now <= timedelta(hours=24, minutes=30)
 
 
-@pytest.fixture()
-def engine(monkeypatch):
-    eng = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-    SQLModel.metadata.create_all(eng)
-    monkeypatch.setattr(worker, "engine", eng)
-    return eng
+def test_opportunities_match_the_math_and_are_well_formed():
+    now = T0 + timedelta(minutes=37)
+    opps = demo_opportunities(now)
+    assert opps, "demo must never be empty"
+    assert [o.roi_percent for o in opps] == sorted((o.roi_percent for o in opps), reverse=True)
+    for o in opps:
+        assert o.source == "demo" and o.market_key == "h2h"
+        assert o.sum_inverse < 1 and o.roi_percent > 0
+        assert o.commence_time > now
+        assert {l.outcome_key for l in o.legs} == {"home", "away"}
+        assert abs(sum(1 / l.odds_decimal for l in o.legs) - o.sum_inverse) < 1e-9
+        assert len({l.book_key for l in o.legs}) == 2  # an arb needs two different books
 
 
-def test_tick_and_compute_produce_demo_opportunities(engine):
-    now = worker.utcnow_naive()
-    with Session(engine) as s:
-        assert demo_feed.tick(s, now) == len(FIXTURES)
-        events = s.exec(select(Event)).all()
-        assert len(events) == len(FIXTURES) and all(e.provider == DEMO_PROVIDER for e in events)
-        assert find_conditional_event_ids(events) == set()
-
-    worker.compute_arbs_once(DEMO_PROVIDER)
-
-    expected = sum(1 for f in FIXTURES if best_sum(f, now) < 1.0)
-    with Session(engine) as s:
-        opps = s.exec(select(Opportunity)).all()
-    assert expected >= 1
-    assert len(opps) == expected
-    assert all(o.roi_percent > 0 and o.sum_inverse < 1 for o in opps)
+def test_opportunity_ids_are_stable_across_requests():
+    a = {o.home_team: (o.id, o.market_id) for o in demo_opportunities(T0 + timedelta(minutes=5))}
+    b = {o.home_team: (o.id, o.market_id) for o in demo_opportunities(T0 + timedelta(minutes=6))}
+    for team in a.keys() & b.keys():
+        assert a[team] == b[team]  # so the UI can keep a selection across refreshes
 
 
-def test_tick_is_idempotent(engine):
-    now = worker.utcnow_naive()
-    with Session(engine) as s:
-        demo_feed.tick(s, now)
-        demo_feed.tick(s, now + timedelta(seconds=20))
-        assert len(s.exec(select(Event)).all()) == len(FIXTURES)
-
-
-def test_compute_provider_filter_leaves_other_feeds_alone(engine):
-    now = worker.utcnow_naive()
-    with Session(engine) as s:
-        demo_feed.tick(s, now)
-    worker.compute_arbs_once("odds_api")  # live-only pass must not touch demo markets
-    with Session(engine) as s:
-        assert s.exec(select(Opportunity)).all() == []
+def test_filters():
+    now = T0 + timedelta(minutes=12)
+    everything = demo_opportunities(now)
+    only_nba = demo_opportunities(now, sport_key="basketball_nba")
+    assert only_nba and all(o.sport_key == "basketball_nba" for o in only_nba)
+    cutoff = max(o.roi_percent for o in everything) - 1e-9
+    assert [o.roi_percent for o in demo_opportunities(now, min_roi=cutoff)] == [everything[0].roi_percent]
+    assert demo_opportunities(now, min_roi=50.0) == []

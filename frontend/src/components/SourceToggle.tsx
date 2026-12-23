@@ -7,8 +7,8 @@ interface SourceToggleProps {
 }
 
 const options: { value: Source; label: string; hint: string }[] = [
-  { value: "demo", label: "Demo", hint: "Simulated fixtures, always has arbs" },
   { value: "live", label: "Live", hint: "Real odds from sportsbooks (arbs are rare)" },
+  { value: "demo", label: "Demo", hint: "Simulated fixtures that always have arbs" },
 ];
 
 export function SourceToggle({ source, onChange }: SourceToggleProps) {

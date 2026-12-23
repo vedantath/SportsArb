@@ -1,5 +1,6 @@
 from __future__ import annotations
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from typing import Literal
 import uuid
 
@@ -9,10 +10,11 @@ from sqlmodel import Session, select
 
 from .db import engine, init_db
 from .settings import settings
-from .crud import list_opportunities, get_opportunity_detail
+from .crud import list_opportunities, get_opportunity_detail, get_feed_state
 from .schemas import OpportunityOut, OpportunityDetailOut, OpportunityLegOut, CalcStakesIn, CalcStakesOut
 from .arb_math import calc_stakes
-from .sources import PROVIDER_FOR_SOURCE, source_for_provider
+from .sources import LIVE_PROVIDER
+from .demo_feed import demo_opportunities
 from .models import OpportunityLeg, Book, Outcome, Market, Event, Opportunity
 
 
@@ -56,7 +58,7 @@ def _build_opportunity_out(
         home_team=event.home_team if event else "",
         away_team=event.away_team if event else "",
         market_key=market.market_key if market else "",
-        source=source_for_provider(event.provider if event else None),
+        source="live",
         legs=legs or [],
     )
 
@@ -92,13 +94,26 @@ def health():
     return {"ok": True}
 
 
+def _live_status() -> dict:
+    """Health of the live feed. A status lookup failing must never take /meta (and so the UI) down."""
+    try:
+        with Session(engine) as session:
+            st = get_feed_state(session, "live")
+    except Exception:
+        st = None
+    return {
+        "paused": bool(st and st.paused),  # polling stopped to protect the API quota
+        "last_updated": st.last_success_at.isoformat() if st and st.last_success_at else None,
+    }
+
+
 @app.get("/meta")
 def meta():
-    """Timing config the UI needs to judge freshness without hardcoding it."""
+    """Timing config and feed health the UI needs, without hardcoding any of it."""
     return {
         "poll_interval_seconds": settings.POLL_INTERVAL_SECONDS,
         "fresh_window_seconds": settings.effective_quote_age_seconds,
-        "demo_available": settings.DEMO_MODE,
+        "live": _live_status(),
     }
 
 
@@ -107,20 +122,24 @@ def opportunities(
     min_roi: float = Query(0.0, description="Minimum ROI percent"),
     sport_key: str | None = Query(None),
     max_age_seconds: int | None = Query(None),
-    source: Literal["live", "demo"] | None = Query(None, description="live = real odds, demo = simulated; omit for both"),
-    session: Session = Depends(get_session),
+    source: Literal["live", "demo"] = Query("live", description="live = real odds; demo = simulated fixtures"),
 ):
-    if source == "demo" and not settings.DEMO_MODE:
-        return []  # leftover demo rows from an earlier run must not be served as if current
-    rows = list_opportunities(
-        session,
-        min_roi=min_roi,
-        sport_key=sport_key,
-        max_age_seconds=max_age_seconds,
-        provider=PROVIDER_FOR_SOURCE[source] if source else None,
-    )
-    legs = _legs_by_opportunity(session, [opp.id for (opp, _, _) in rows])
-    return [_build_opportunity_out(opp, market, event, legs.get(opp.id)) for (opp, market, event) in rows]
+    if source == "demo":
+        # Stateless and generated from the clock: needs no database, worker or setting.
+        # Always fresh by construction, so max_age_seconds has nothing to filter.
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        return demo_opportunities(now, min_roi=min_roi, sport_key=sport_key)
+
+    with Session(engine) as session:
+        rows = list_opportunities(
+            session,
+            min_roi=min_roi,
+            sport_key=sport_key,
+            max_age_seconds=max_age_seconds,
+            provider=LIVE_PROVIDER,
+        )
+        legs = _legs_by_opportunity(session, [opp.id for (opp, _, _) in rows])
+        return [_build_opportunity_out(opp, market, event, legs.get(opp.id)) for (opp, market, event) in rows]
 
 
 @app.get("/opportunities/{opp_id}", response_model=OpportunityDetailOut)

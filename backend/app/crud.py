@@ -5,7 +5,7 @@ import uuid
 
 from sqlmodel import Session, select
 
-from .models import Event, Book, Market, Outcome, OddsLatest, Opportunity, OpportunityLeg, utcnow
+from .models import Event, Book, Market, Outcome, OddsLatest, Opportunity, OpportunityLeg, FeedState, utcnow
 
 def upsert_event(session: Session, data: dict) -> Event:
     stmt = select(Event).where(
@@ -159,3 +159,28 @@ def get_opportunity_detail(session: Session, opp_id: uuid.UUID):
     event = session.get(Event, market.event_id) if market else None
     legs = session.exec(select(OpportunityLeg).where(OpportunityLeg.opportunity_id == opp.id)).all()
     return opp, market, event, legs
+
+
+def get_feed_state(session: Session, key: str) -> FeedState | None:
+    return session.get(FeedState, key)
+
+
+def set_feed_state(
+    session: Session,
+    key: str,
+    *,
+    quota_remaining: int | None,
+    paused: bool,
+    success: bool,
+) -> FeedState:
+    """Record a poll outcome. `last_success_at` only advances on a successful poll."""
+    st = session.get(FeedState, key) or FeedState(key=key)
+    st.quota_remaining = quota_remaining
+    st.paused = paused
+    if success:
+        st.last_success_at = utcnow()
+    st.updated_at = utcnow()
+    session.add(st)
+    session.commit()
+    session.refresh(st)
+    return st

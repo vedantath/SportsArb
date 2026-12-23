@@ -123,12 +123,14 @@ describe("source handling", () => {
     expect(fetchMock.mock.calls[1][0]).toContain("source=live");
   });
 
-  it("reads demo availability from /meta, false when absent", async () => {
+  it("reads live feed health from /meta, with safe defaults for older backends", async () => {
     const meta = (extra: object) =>
       vi.fn().mockResolvedValue({ ok: true, json: async () => ({ poll_interval_seconds: 300, fresh_window_seconds: 330, ...extra }) });
-    vi.stubGlobal("fetch", meta({ demo_available: true }));
-    expect((await fetchMeta()).demoAvailable).toBe(true);
+    vi.stubGlobal("fetch", meta({ live: { paused: true, last_updated: "2026-12-22T11:58:00" } }));
+    const m = await fetchMeta();
+    expect(m.live.paused).toBe(true);
+    expect(m.live.lastUpdated?.toISOString()).toBe("2026-12-22T11:58:00.000Z");
     vi.stubGlobal("fetch", meta({}));
-    expect((await fetchMeta()).demoAvailable).toBe(false);
+    expect((await fetchMeta()).live).toEqual({ paused: false, lastUpdated: null });
   });
 });

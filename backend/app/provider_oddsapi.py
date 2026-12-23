@@ -19,6 +19,23 @@ class OddsProvider:
     def __init__(self) -> None:
         self.base = settings.ODDS_API_BASE_URL.rstrip("/")
         self.key = settings.ODDS_API_KEY
+        # Last quota figure the provider reported (None until a response carries it)
+        self.remaining: Optional[int] = None
+
+    def _record_quota(self, headers: Any) -> None:
+        raw = headers.get("x-requests-remaining")
+        try:
+            self.remaining = int(raw) if raw is not None else self.remaining
+        except (TypeError, ValueError):
+            pass
+
+    async def probe_quota(self) -> Optional[int]:
+        """Remaining requests, via the provider's /sports endpoint, which costs nothing."""
+        async with httpx.AsyncClient(timeout=20) as client:
+            r = await client.get(f"{self.base}/sports/", params={"apiKey": self.key})
+            r.raise_for_status()
+            self._record_quota(r.headers)
+        return self.remaining
 
     async def fetch_odds_for_sport(self, sport_key: str) -> List[Dict[str, Any]]:
         """Returns list of event+bookmakers+markets payloads."""
@@ -34,7 +51,8 @@ class OddsProvider:
         async with httpx.AsyncClient(timeout=20) as client:
             r = await client.get(url, params=params)
             r.raise_for_status()
-            
+            self._record_quota(r.headers)
+
             # Log API usage from response headers
             print(
                 f"[OddsAPI] cost={r.headers.get('x-requests-last')}, "

@@ -1,26 +1,23 @@
-"""Simulated odds feed for the public demo.
+"""Simulated odds for the "Demo" option in the UI.
 
-Real arbitrage is rare, so a hosted demo would usually be empty. This feed
-publishes *fictional* fixtures whose prices drift so that arbs open and close
-on a schedule. It writes through the same crud functions as the live feed and
-the worker's normal arb detection picks the arbs up, so the real freshness,
-skew and arb math all run on it. Everything is tagged provider="demo" and the
-UI labels it as simulated.
-
-Prices are a pure function of (fixture, time), which keeps them testable.
+Real arbitrage is rare, so a public demo would usually be empty. This module
+describes *fictional* fixtures whose prices drift so that arbs open and close
+on a schedule. It is stateless: prices are a pure function of (fixture, time),
+computed on request. Nothing is stored and no worker or setting is involved,
+so the Demo option works on any deployment. The arb math is the same code the
+live feed uses (arb_math), and the UI labels everything as simulated.
 """
 from __future__ import annotations
 
 import math
+import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from sqlmodel import Session
+from .arb_math import arb_roi_percent, inverse_sum
+from .schemas import OpportunityLegOut, OpportunityOut
 
-from . import crud
-from .sources import DEMO_PROVIDER
-
-BOOKS = {
+BOOK_TITLES = {
     "demo_alpha": "Demo Book Alpha",
     "demo_beta": "Demo Book Beta",
     "demo_gamma": "Demo Book Gamma",
@@ -92,22 +89,60 @@ def demo_kickoff(f: DemoFixture, now: datetime) -> datetime:
     return kickoff
 
 
-def tick(session: Session, now: datetime) -> int:
-    """Publish current simulated prices for every fixture. Returns fixtures updated."""
-    books = {key: crud.upsert_book(session, key, title) for key, title in BOOKS.items()}
+_NAMESPACE = uuid.UUID("5a1d9f0e-0000-4000-8000-00000000d3a0")  # stable ids across requests
+
+
+def _uid(*parts: str) -> uuid.UUID:
+    return uuid.uuid5(_NAMESPACE, "/".join(parts))
+
+
+def demo_opportunities(
+    now: datetime,
+    min_roi: float = 0.0,
+    sport_key: str | None = None,
+) -> list[OpportunityOut]:
+    """Arbs open right now across the simulated fixtures, best ROI first."""
+    out: list[OpportunityOut] = []
     for f in FIXTURES:
-        ev = crud.upsert_event(session, {
-            "provider": DEMO_PROVIDER,
-            "provider_event_id": f"demo-{f.key}",
-            "sport_key": f.sport_key,
-            "commence_time": demo_kickoff(f, now),
-            "home_team": f.home_team,
-            "away_team": f.away_team,
-        })
-        market = crud.upsert_market(session, ev.id, "h2h", None)
+        if sport_key and f.sport_key != sport_key:
+            continue
+        quotes = demo_quotes(f, now)
+        best = {
+            side: max(quotes, key=lambda book: quotes[book][side])  # book with the best price
+            for side in ("home", "away")
+        }
+        odds = {side: quotes[best[side]][side] for side in best}
+        s = inverse_sum(list(odds.values()))
+        if s >= 1.0:
+            continue
+        roi = arb_roi_percent(list(odds.values()))
+        if roi < min_roi:
+            continue
         labels = {"home": f.home_team, "away": f.away_team}
-        outcomes = {k: crud.upsert_outcome(session, market.id, k, labels[k]) for k in ("home", "away")}
-        for book_key, prices in demo_quotes(f, now).items():
-            for side, odds in prices.items():
-                crud.upsert_latest_odds(session, outcomes[side].id, books[book_key].id, odds, now)
-    return len(FIXTURES)
+        out.append(OpportunityOut(
+            id=_uid(f.key, "opp"),
+            market_id=_uid(f.key, "market"),
+            roi_percent=roi,
+            sum_inverse=s,
+            updated_at=now,
+            sport_key=f.sport_key,
+            commence_time=demo_kickoff(f, now),
+            home_team=f.home_team,
+            away_team=f.away_team,
+            market_key="h2h",
+            source="demo",
+            legs=[
+                OpportunityLegOut(
+                    outcome_id=_uid(f.key, side),
+                    outcome_key=side,
+                    outcome_label=labels[side],
+                    book_id=_uid(best[side]),
+                    book_key=best[side],
+                    book_title=BOOK_TITLES[best[side]],
+                    odds_decimal=odds[side],
+                )
+                for side in ("home", "away")
+            ],
+        ))
+    out.sort(key=lambda o: o.roi_percent, reverse=True)
+    return out

@@ -104,3 +104,12 @@ class OpportunityLeg(SQLModel, table=True):
     __table_args__ = (
         UniqueConstraint("opportunity_id", "outcome_id", name="uq_opp_outcome_leg"),
     )
+
+
+class FeedState(SQLModel, table=True):
+    """Health of a data feed, shared between the worker (writer) and the API (reader)."""
+    key: str = Field(primary_key=True)  # e.g. "live"
+    last_success_at: Optional[datetime] = None
+    quota_remaining: Optional[int] = None
+    paused: bool = False  # live polling stopped to protect the API quota
+    updated_at: datetime = Field(default_factory=utcnow)

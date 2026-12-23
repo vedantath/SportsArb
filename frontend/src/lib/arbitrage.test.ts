@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { calculateROI, calculateStakes, formatAmericanOdds, getRoiTier, getTimeUntil, isArbitrage } from "@/lib/arbitrage";
+import { calculateROI, calculateStakes, formatAgo, formatAmericanOdds, getRoiTier, getTimeUntil, isArbitrage } from "@/lib/arbitrage";
 import type { Opportunity } from "@/types/arbitrage";
 
 function opp(odds: number[]): Opportunity {
@@ -74,5 +74,17 @@ describe("formatting", () => {
     expect(getTimeUntil(new Date(now + 45 * 60_000), now)).toBe("45m");
     expect(getTimeUntil(new Date(now + 125 * 60_000), now)).toBe("2h 5m");
     expect(getTimeUntil(new Date(now + (26 * 60) * 60_000), now)).toBe("1d 2h");
+  });
+});
+
+describe("formatAgo", () => {
+  it("formats elapsed time coarsely", () => {
+    expect(formatAgo(-5000)).toBe("just now");
+    expect(formatAgo(59_000)).toBe("just now");
+    expect(formatAgo(60_000)).toBe("1m ago");
+    expect(formatAgo(59 * 60_000)).toBe("59m ago");
+    expect(formatAgo(60 * 60_000)).toBe("1h ago");
+    expect(formatAgo(23 * 3_600_000)).toBe("23h ago");
+    expect(formatAgo(48 * 3_600_000)).toBe("2d ago");
   });
 });

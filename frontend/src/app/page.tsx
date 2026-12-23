@@ -13,6 +13,7 @@ import { StakeCalculator } from "@/components/StakeCalculator";
 import { EmptyState } from "@/components/EmptyState";
 import { SourceToggle } from "@/components/SourceToggle";
 import { DemoBanner } from "@/components/DemoBanner";
+import { LiveStatus } from "@/components/LiveStatus";
 import { usePersistedState } from "@/hooks/usePersistedState";
 
 const REFRESH_MS = 30_000;
@@ -24,8 +25,8 @@ export default function Page() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [freshSeconds, setFreshSeconds] = useState(DEFAULT_FRESH_SECONDS);
-  const [demoAvailable, setDemoAvailable] = useState(false);
-  // null until /meta tells us whether the demo feed exists, so we never flash the wrong source
+  const [liveStatus, setLiveStatus] = useState<{ paused: boolean; lastUpdated: Date | null }>({ paused: false, lastUpdated: null });
+  // null until the URL is read on mount, so a shared ?source=demo link never flashes the Live view
   const [source, setSource] = useState<Source | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [sport, setSport] = useState<Sport | "all">("all");
@@ -47,7 +48,7 @@ export default function Page() {
       ]);
       if (meta) {
         setFreshSeconds(meta.freshWindowSeconds);
-        setDemoAvailable(meta.demoAvailable);
+        setLiveStatus(meta.live);
       }
       setOpportunities(data);
       setError(null);
@@ -59,19 +60,9 @@ export default function Page() {
     }
   }, [source]);
 
-  // Pick the starting source once: Demo when the backend offers it (so a visitor never lands on an empty page).
+  // Live is the default; the Demo option is opt-in, and a ?source=demo link opens it directly.
   useEffect(() => {
-    const controller = new AbortController();
-    fetchMeta(controller.signal)
-      .then((m) => {
-        setFreshSeconds(m.freshWindowSeconds);
-        setDemoAvailable(m.demoAvailable);
-        setSource(m.demoAvailable ? "demo" : "live");
-      })
-      .catch((e) => {
-        if ((e as Error).name !== "AbortError") setSource("live"); // older backend / API down: live view reports the error
-      });
-    return () => controller.abort();
+    setSource(new URLSearchParams(window.location.search).get("source") === "demo" ? "demo" : "live");
   }, []);
 
   const changeSource = useCallback((next: Source) => {
@@ -79,6 +70,10 @@ export default function Page() {
     setOpportunities([]); // don't show the other feed's cards while the new one loads
     setLoading(true);
     setSelectedId(null);
+    const url = new URL(window.location.href);
+    if (next === "demo") url.searchParams.set("source", "demo");
+    else url.searchParams.delete("source");
+    window.history.replaceState(null, "", url);
   }, []);
 
   useEffect(() => {
@@ -113,12 +108,13 @@ export default function Page() {
           <StakeCalculator opportunity={selected} onBack={() => setSelectedId(null)} />
         ) : (
           <>
-            {demoAvailable && source && (
+            {source && (
               <div className="flex justify-end mb-4">
                 <SourceToggle source={source} onChange={changeSource} />
               </div>
             )}
             {source === "demo" && <DemoBanner />}
+            {source === "live" && <LiveStatus paused={liveStatus.paused} lastUpdated={liveStatus.lastUpdated} now={now} />}
             <StatsBar opportunities={filtered} />
             <FilterBar
               selectedSport={sport}
@@ -137,7 +133,7 @@ export default function Page() {
             ) : filtered.length === 0 && !error ? (
               <EmptyState
                 source={source ?? "live"}
-                onSwitchToDemo={demoAvailable && source === "live" ? () => changeSource("demo") : undefined}
+                onSwitchToDemo={source === "live" ? () => changeSource("demo") : undefined}
               />
             ) : (
               <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">

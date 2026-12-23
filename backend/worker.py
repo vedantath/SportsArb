@@ -10,8 +10,7 @@ from app import crud
 from app.models import Market, Outcome, OddsLatest, Event, Opportunity, OpportunityLeg
 from app.arb_math import inverse_sum, arb_roi_percent
 from app.event_filters import find_conditional_event_ids
-from app.sources import LIVE_PROVIDER, DEMO_PROVIDER
-from app import demo_feed
+from app.sources import LIVE_PROVIDER
 
 #not timezone aware yet
 def utcnow_naive() -> datetime:
@@ -20,7 +19,9 @@ def utcnow_naive() -> datetime:
 def _is_fresh(dt: datetime, max_age_seconds: int) -> bool:
     return (utcnow_naive() - dt).total_seconds() <= max_age_seconds
 
-async def ingest_once(provider: OddsProvider) -> None:
+async def ingest_once(provider: OddsProvider) -> bool:
+    """Fetch and store odds for every configured sport. True if at least one sport succeeded."""
+    fetched_any = False
     sport_keys = [s.strip() for s in settings.SPORT_KEYS.split(",") if s.strip()]
     for sport_key in sport_keys:
         try:
@@ -31,6 +32,7 @@ async def ingest_once(provider: OddsProvider) -> None:
             print(f"[ingest] fetch failed sport={sport_key}: {type(e).__name__}: {msg}")
             continue
 
+        fetched_any = True
         with Session(engine) as session:
             for raw in raw_events:
                 try:
@@ -58,6 +60,43 @@ async def ingest_once(provider: OddsProvider) -> None:
                             )
 
         print(f"[ingest] sport={sport_key} events={len(raw_events)}")
+
+        if provider.remaining is not None and provider.remaining < settings.QUOTA_FLOOR:
+            print(f"[ingest] quota low ({provider.remaining} < {settings.QUOTA_FLOOR}); skipping remaining sports")
+            break
+    return fetched_any
+
+
+def quota_is_low(remaining: int | None, floor: int) -> bool:
+    """Unknown quota counts as OK: never block polling on missing information."""
+    return remaining is not None and remaining < floor
+
+
+def record_feed_state(remaining: int | None, paused: bool, success: bool) -> None:
+    with Session(engine) as session:
+        crud.set_feed_state(session, "live", quota_remaining=remaining, paused=paused, success=success)
+
+
+async def live_cycle(provider: OddsProvider) -> None:
+    """One live poll, guarded by the quota floor. Quota is read with a free call first."""
+    def scrub(e: Exception) -> str:
+        return str(e).replace(settings.ODDS_API_KEY, "***") if settings.ODDS_API_KEY else str(e)
+
+    try:
+        await provider.probe_quota()
+    except Exception as e:
+        print(f"[quota] probe failed: {type(e).__name__}: {scrub(e)}")  # keep last known value
+
+    floor = settings.QUOTA_FLOOR
+    if quota_is_low(provider.remaining, floor):
+        print(f"[quota] live polling paused: {provider.remaining} requests left (floor {floor})")
+        record_feed_state(provider.remaining, paused=True, success=False)
+    else:
+        ok = await ingest_once(provider)
+        record_feed_state(provider.remaining, paused=quota_is_low(provider.remaining, floor), success=ok)
+
+    # Always recompute: while paused this retires arbs whose quotes have gone stale.
+    compute_arbs_once(LIVE_PROVIDER)
         
         
 def _delete_opportunity_for_market(session: Session, market_id):
@@ -173,51 +212,31 @@ def compute_arbs_once(provider: str | None = None) -> None:
             crud.upsert_opportunity(session, market_id=market.id, roi_percent=roi, sum_inverse=s, legs=legs)
 
 
-def demo_once() -> None:
-    with Session(engine) as session:
-        demo_feed.tick(session, utcnow_naive())
-    compute_arbs_once(DEMO_PROVIDER)
-
-
 def main():
     init_db()
-    live_enabled = bool(settings.ODDS_API_KEY)
-    demo_enabled = settings.DEMO_MODE
-    provider = OddsProvider() if live_enabled else None
 
-    if not (live_enabled or demo_enabled):
-        print("ERROR: nothing to run. Set ODDS_API_KEY (live) and/or DEMO_MODE=true in backend/.env")
+    if not settings.ODDS_API_KEY:
+        print("ERROR: ODDS_API_KEY is empty. Set it in backend/.env")
         return
-    if not live_enabled:
-        print("[worker] ODDS_API_KEY is empty: live feed disabled, running demo feed only")
+    provider = OddsProvider()
 
-    if live_enabled and settings.MAX_QUOTE_AGE_SECONDS < settings.POLL_INTERVAL_SECONDS + 30:
+    if settings.MAX_QUOTE_AGE_SECONDS < settings.POLL_INTERVAL_SECONDS + 30:
         print(
             f"[worker] WARNING: MAX_QUOTE_AGE_SECONDS={settings.MAX_QUOTE_AGE_SECONDS} is shorter than "
             f"POLL_INTERVAL_SECONDS+30={settings.POLL_INTERVAL_SECONDS + 30}; using effective window "
             f"{settings.effective_quote_age_seconds}s"
         )
-    print(f"[worker] starting... live={live_enabled} (poll={settings.POLL_INTERVAL_SECONDS}s) "
-          f"demo={demo_enabled} (tick={settings.DEMO_TICK_SECONDS}s)")
+    print("[worker] starting... poll=", settings.POLL_INTERVAL_SECONDS, "s")
 
     import time
-    next_live = 0.0
     while True:
         try:
-            if live_enabled and time.monotonic() >= next_live:
-                next_live = time.monotonic() + settings.POLL_INTERVAL_SECONDS
-                asyncio.run(ingest_once(provider))
-                compute_arbs_once(LIVE_PROVIDER)
-            if demo_enabled:
-                demo_once()
+            asyncio.run(live_cycle(provider))
         except Exception as e:
             msg = str(e).replace(settings.ODDS_API_KEY, "***") if settings.ODDS_API_KEY else str(e)
             print("[worker] loop error:", msg)
         finally:
-            if demo_enabled:
-                time.sleep(settings.DEMO_TICK_SECONDS)
-            else:
-                time.sleep(max(1.0, next_live - time.monotonic()))
+            time.sleep(settings.POLL_INTERVAL_SECONDS)
 
 if __name__ == "__main__":
     main()

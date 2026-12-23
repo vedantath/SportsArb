@@ -78,8 +78,8 @@ export function mapOpportunity(
 export interface ApiMeta {
   pollIntervalSeconds: number;
   freshWindowSeconds: number;
-  /** Backend is publishing simulated fixtures, so the Demo source is available. */
-  demoAvailable: boolean;
+  /** Health of the live feed: paused = polling stopped to protect the API quota. */
+  live: { paused: boolean; lastUpdated: Date | null };
 }
 
 export async function fetchMeta(signal?: AbortSignal): Promise<ApiMeta> {
@@ -88,12 +88,15 @@ export async function fetchMeta(signal?: AbortSignal): Promise<ApiMeta> {
   const m = (await res.json()) as {
     poll_interval_seconds: number;
     fresh_window_seconds: number;
-    demo_available?: boolean;
+    live?: { paused?: boolean; last_updated?: string | null };
   };
   return {
     pollIntervalSeconds: m.poll_interval_seconds,
     freshWindowSeconds: m.fresh_window_seconds,
-    demoAvailable: m.demo_available === true,
+    live: {
+      paused: m.live?.paused === true,
+      lastUpdated: m.live?.last_updated ? parseUtc(m.live.last_updated) : null,
+    },
   };
 }
 

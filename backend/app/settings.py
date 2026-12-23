@@ -22,9 +22,9 @@ class Settings(BaseSettings):
     # (conditional playoff pairings that aren't actually scheduled games).
     SKIP_CONDITIONAL_EVENTS: bool = True
 
-    # Publish simulated (clearly labeled) fixtures so the hosted demo always has arbs to show.
-    DEMO_MODE: bool = False
-    DEMO_TICK_SECONDS: int = 20
+    # Stop calling the paid odds endpoints when the provider reports fewer requests than this
+    # left (checked with a free call), so the quota is never fully burned. Resumes on reset.
+    QUOTA_FLOOR: int = 50
 
     @property
     def effective_quote_age_seconds(self) -> int:
