@@ -60,6 +60,12 @@ cd backend
 python worker.py
 ```
 
+### 6. Run the tests
+```bash
+cd backend && pip install -r requirements-dev.txt && python -m pytest   # no database needed
+cd frontend && npm test
+```
+
 ---
 
 ## 2) Architecture

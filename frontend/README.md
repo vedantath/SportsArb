@@ -1,36 +1,16 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# SportsArb frontend
 
-## Getting Started
-
-First, run the development server:
+Next.js 16 (App Router) + Tailwind v4 + shadcn/ui dashboard for the SportsArb API.
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+echo "NEXT_PUBLIC_API_BASE=http://localhost:8000" > .env.local
+npm install
+npm run dev        # http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+- `http://localhost:3000/?demo=1` renders sample opportunities (dev only) so you can check the UI without live arbs.
+- `npm test` runs the Vitest suite (API mapper, arbitrage math/formatting).
+- `npm run lint` / `npx tsc --noEmit` for static checks.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
-
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Layout: `src/lib/api.ts` fetches and maps API responses (snake_case, naive-UTC timestamps) to the UI model,
+`src/lib/arbitrage.ts` holds stake/ROI math and formatting, `src/app/page.tsx` wires the dashboard.
