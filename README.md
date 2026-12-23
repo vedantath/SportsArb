@@ -1,79 +1,93 @@
-# Sports Arbitrage MVP (FastAPI + Postgres)
+# SportsArb: Sports Arbitrage Scanner
 
-This is a starter MVP backend that:
-- Ingests bookmaker odds from an odds provider (example connector: The Odds API-style JSON)
-- Normalizes + stores **latest odds** per (event, market, outcome, book)
-- Computes **arbitrage opportunities** (MVP: moneyline / `h2h`)
-- Exposes a FastAPI API for web/mobile clients
+[![CI](https://github.com/vedantath/SportsArb/actions/workflows/ci.yml/badge.svg)](https://github.com/vedantath/SportsArb/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/python-3.13-blue)
+![Next.js](https://img.shields.io/badge/next.js-16-black)
 
-> ✅ MVP focus: pregame NBA/NFL/NCAAF, moneyline (`h2h`) only.
-> ⚠️ Use licensed/authorized odds data sources. Respect provider + sportsbook terms.
+A full-stack app that polls sportsbook odds, finds **arbitrage opportunities** (combinations of bets across
+books that guarantee a profit whatever the result), and shows them in a live dashboard with a stake
+calculator. FastAPI + Postgres on the back end, Next.js + TypeScript on the front end.
 
----
+<!-- Add after deploying: **[Live demo](https://YOUR-APP.vercel.app/?source=demo)** -->
 
-## 1) Quick start (local)
+![Demo feed with simulated arbs](docs/screenshots/demo-feed.jpg)
 
-### Prereqs
-- Docker Desktop
-- Python 3.11+
+| Opportunity cards | Stake calculator |
+|---|---|
+| ![Opportunity cards](docs/screenshots/demo-cards.jpg) | ![Stake calculator](docs/screenshots/stake-calculator.jpg) |
 
-### 1. Start Postgres
-```bash
-docker compose up -d
+> Real arbs are rare and short-lived, so the UI has a **Live | Demo** toggle. **Live** is real odds from
+> The Odds API. **Demo** is a clearly labeled simulation (fictional teams) so there is always something to see.
+
+## Features
+- **Live odds ingestion** for NBA, NFL and NCAAF moneylines from The Odds API, normalized into Postgres.
+- **Arb detection** across books on the best available price per outcome, with freshness and clock-skew checks.
+- **Dashboard** with sport and minimum-ROI filters, per-card freshness, and a **stake calculator** that splits
+  a bankroll so every outcome pays the same.
+- **Demo mode**: a stateless simulator whose arbs open and close on a schedule and are never empty.
+- **Quota-aware**: protects the provider's request quota and tells the user when the live feed is paused.
+- **Production-minded**: per-IP rate limiting, configurable CORS, Docker image, CI, 120+ automated tests.
+
+## How arbitrage detection works
+For a two-way market with decimal odds `O_i` at the best book for each outcome:
+
+```
+s   = Σ 1 / O_i             arbitrage exists when s < 1
+ROI = (1 / s − 1) × 100
+stake_i = bankroll × (1 / O_i) / s        (equal payout whichever outcome wins)
 ```
 
-### 2. Create a venv + install deps
-```bash
-cd backend
-python -m venv .venv
-# mac/linux
-source .venv/bin/activate
-# windows
-# .venv\Scripts\activate
+Example: Book A has the home team at 2.10, Book B has the away team at 2.10.
+`s = 1/2.10 + 1/2.10 = 0.952`, so ROI ≈ 5.0%. Staking $50 on each returns $105 either way for $100 in.
 
-pip install -r requirements.txt
+## Engineering decisions
+These are the problems that made it a real system rather than a formula:
+
+- **Phantom arbs from conditional playoff matchups.** The provider lists every *possible* playoff pairing at the
+  same kickoff time (for example, all four semifinal combinations before the quarterfinals are played), with real
+  odds attached. Some of those produced "arbs" on games that don't exist. I found it by pulling the raw event list
+  and noticing the same teams in several events at one timestamp. The filter drops any event whose team appears in
+  2+ events at the same kickoff and sport (`app/event_filters.py`, tested against the real data that exposed it).
+- **Freshness that can't lie.** Quotes only refresh once per poll, so the freshness window must outlast the poll
+  interval or every quote looks stale between polls. The effective window is `max(MAX_QUOTE_AGE, poll + 30s)`,
+  the API publishes it via `/meta`, and the UI recomputes freshness from the clock at render time instead of
+  trusting fetch time.
+- **Stale-leg protection.** An arb needs both prices to be real at the same moment. Opportunities are rejected
+  when the two best legs were last seen further apart than `MAX_QUOTE_SKEW_SECONDS`, and invalid prices
+  (≤ 1.0) are dropped at normalization.
+- **Quota guard.** The free tier is 500 requests a month. Before each poll the worker reads the remaining quota
+  from the provider's free `/sports` endpoint, pauses below a floor, resumes after the reset, and records the
+  state in the database so the UI can say "Live feed paused" instead of silently going stale.
+- **Stateless demo that is never empty.** Simulated prices are a pure function of (fixture, time). Three
+  fixtures share a period with phases 120° apart; the lowest of three evenly spaced sine waves is always ≤ -0.5,
+  so at least one arb is open at every instant. A test checks it at 10-second resolution. Opportunity ids are
+  deterministic (UUIDv5), so a selected card survives refreshes.
+- **Consistent reads.** Opportunity and leg updates happen in one transaction (`flush`, then a single commit), so
+  API readers never see a half-written arb.
+- **Time zones.** The backend stores naive UTC; the client parses zone-less timestamps as UTC (browsers otherwise
+  read them as local time, which silently shifts every countdown).
+- **Operational hygiene.** Provider errors embed the request URL, which contains the API key, so worker logs scrub
+  it. Rate limits key on the real client IP only when explicitly told a trusted proxy is in front.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  Browser["Browser<br/>Next.js 16 (Vercel)"] -->|"GET /opportunities, /meta<br/>source = live or demo"| API
+  subgraph Render["API service (Render, Docker)"]
+    API["FastAPI<br/>CORS + rate limit"]
+    Poller["Poller thread<br/>quota guard + arb engine"]
+    Demo["Demo generator<br/>stateless, from the clock"]
+  end
+  Odds["The Odds API"] -->|odds JSON| Poller
+  Poller -->|"normalize + upsert<br/>opportunities"| DB[("Postgres (Neon)")]
+  API -->|live reads| DB
+  API --> Demo
 ```
 
-### 3. Configure environment
-Copy `.env.example` to `.env` and fill:
-- `ODDS_API_KEY`
-- `SPORT_KEYS` (defaults include NBA/NFL/NCAAF)
-- `MARKETS` (defaults to h2h)
-- `REGIONS` (provider-specific; keep default unless needed)
-- `QUOTA_FLOOR` (default `50`): live polling pauses when the provider reports fewer requests than this left (checked with a free call) and resumes after the quota resets
-- `SKIP_CONDITIONAL_EVENTS` (default `true`): ignore hypothetical playoff pairings, i.e. events whose teams appear in several events at the same kickoff
-
-### Demo option
-The UI has a **Live | Demo** toggle (Live is the default; `?source=demo` opens Demo directly). Demo shows **simulated** fixtures with fictional teams whose prices drift so arbs open and close, because real arbs are rare and a demo shouldn't be empty. It is generated by the API from the clock: no setting, worker or database is involved, and it is always labeled as simulated.
-
-```bash
-cp .env.example .env
-```
-
-### 4. Run the API
-```bash
-uvicorn app.main:app --reload --port 8000
-```
-
-Open docs:
-- http://localhost:8000/docs
-
-### 5. Run the worker (ingest + arb engine)
-In another terminal:
-```bash
-cd backend
-python worker.py
-```
-
-### 6. Run the tests
-```bash
-cd backend && pip install -r requirements-dev.txt && python -m pytest   # no database needed
-cd frontend && npm test
-```
-
----
-
-## 2) Architecture
+The poller can also run as a separate process (`python worker.py`) when you have somewhere to host a worker.
+Core tables: `event`, `market`, `outcome`, `book`, `oddslatest`, `opportunity`, `opportunityleg`, plus `feedstate`
+(live-feed health and quota).
 
 ### Current Architecture (Backend MVP)
 
@@ -228,19 +242,7 @@ flowchart TB
   - **Auth + user preferences** (ROI thresholds, sport filters, saved books)
   - **Notifications** when an arb meets criteria
 
----
-
-## 3) What you get
-
-### API endpoints
-- `GET /health`
-- `GET /opportunities?min_roi=0.5&sport_key=americanfootball_nfl&max_age_seconds=30`
-- `GET /opportunities/{opportunity_id}`
-- `POST /calc-stakes` (given total stake, returns per-leg stakes)
-
----
-
-## 4) Next upgrades (after MVP)
+## Next upgrades (after MVP)
 - Add spreads/totals (requires line matching + push rules)
 - Add an alerts service (email/Discord/webhooks)
 - Add history tables (time series of opportunities)
@@ -250,12 +252,59 @@ flowchart TB
 
 ---
 
-## 5) Troubleshooting
-- If no opportunities show up, it may simply mean there are no arbs right now.
-- Reduce filters: `min_roi=0` and `max_age_seconds=120`.
-- Check worker logs for provider errors (API key, rate limits, wrong sport key).
+## Tech stack
+**Backend:** Python 3.13, FastAPI, SQLModel/SQLAlchemy, Postgres (psycopg 3), httpx, pytest.
+**Frontend:** Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS 4, Vitest.
+**Ops:** Docker, GitHub Actions CI, Render + Neon + Vercel (see [`DEPLOY.md`](DEPLOY.md)).
 
-SportsArb - vedantath
+## Run it locally
+Prereqs: Docker Desktop, Python 3.13, Node 22.
 
+```bash
+# 1. Postgres
+docker compose up -d
 
-![alt text](image.png)
+# 2. API
+cd backend
+python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+cp ../.env.example .env                                # then set ODDS_API_KEY
+uvicorn app.main:app --reload --port 8000              # docs at http://localhost:8000/docs
+
+# 3. Poller (new terminal, same venv)
+python worker.py
+
+# 4. Frontend (new terminal)
+cd frontend && npm install
+echo "NEXT_PUBLIC_API_BASE=http://localhost:8000" > .env.local
+npm run dev                                            # http://localhost:3000
+```
+
+No API key? Open `http://localhost:3000/?source=demo`. The demo needs no key, worker or database.
+All settings are documented in [`.env.example`](.env.example).
+
+## Tests
+```bash
+cd backend && pip install -r requirements-dev.txt && python -m pytest   # ~95 tests, no database needed
+cd frontend && npm test                                                 # ~31 tests
+```
+CI runs both suites plus the type-check, lint and production build on every push.
+
+## API
+| Endpoint | Purpose |
+|---|---|
+| `GET /opportunities?source=live\|demo&min_roi=&sport_key=` | Current arbs, best ROI first |
+| `GET /opportunities/{id}` | One live opportunity with its legs |
+| `POST /calc-stakes` | Split a bankroll across outcomes |
+| `GET /meta` | Freshness window and live-feed health (paused, last updated) |
+| `GET /health` | Liveness (exempt from rate limiting) |
+
+## Limitations and roadmap
+- Moneyline (`h2h`) only; spreads and totals need line matching and push rules.
+- Two-way markets; three-way markets (draws) are not modeled.
+- Live data is limited by the free API tier, so the hosted live feed refreshes a few times a day.
+- Ideas: alerts (email/Discord), opportunity history, user-saved filters, push updates over SSE.
+
+## Disclaimer
+A portfolio project. Odds are informational, can be delayed or wrong, and nothing here is betting advice.
+Use licensed odds data and respect the terms of the provider and the sportsbooks.
