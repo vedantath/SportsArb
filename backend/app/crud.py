@@ -1,11 +1,11 @@
 from __future__ import annotations
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Dict, Iterable, List, Optional, Tuple
 import uuid
 
 from sqlmodel import Session, select
 
-from .models import Event, Book, Market, Outcome, OddsLatest, Opportunity, OpportunityLeg
+from .models import Event, Book, Market, Outcome, OddsLatest, Opportunity, OpportunityLeg, utcnow
 
 def upsert_event(session: Session, data: dict) -> Event:
     stmt = select(Event).where(
@@ -18,7 +18,7 @@ def upsert_event(session: Session, data: dict) -> Event:
         ev.commence_time = data["commence_time"]
         ev.home_team = data["home_team"]
         ev.away_team = data["away_team"]
-        ev.updated_at = datetime.utcnow()
+        ev.updated_at = utcnow()
     else:
         ev = Event(**data)
         session.add(ev)
@@ -82,7 +82,7 @@ def upsert_latest_odds(
     if row:
         row.odds_decimal = odds_decimal
         row.last_update = last_update
-        row.updated_at = datetime.utcnow()
+        row.updated_at = utcnow()
     else:
         row = OddsLatest(
             outcome_id=outcome_id,
@@ -111,7 +111,7 @@ def upsert_opportunity(
     else:
         opp.roi_percent = roi_percent
         opp.sum_inverse = sum_inverse
-        opp.updated_at = datetime.utcnow()
+        opp.updated_at = utcnow()
         session.add(opp)
         session.commit()
         session.refresh(opp)
@@ -140,8 +140,8 @@ def list_opportunities(session: Session, min_roi: float, sport_key: str | None, 
     if sport_key:
         stmt = stmt.where(Event.sport_key == sport_key)
     if max_age_seconds is not None:
-        cutoff = datetime.utcnow().timestamp() - int(max_age_seconds)
-        stmt = stmt.where(Opportunity.updated_at >= datetime.utcfromtimestamp(cutoff))
+        cutoff = utcnow() - timedelta(seconds=int(max_age_seconds))
+        stmt = stmt.where(Opportunity.updated_at >= cutoff)
     stmt = stmt.order_by(Opportunity.roi_percent.desc(), Opportunity.updated_at.desc()).limit(200)
     return session.exec(stmt).all()
 
