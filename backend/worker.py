@@ -23,7 +23,9 @@ async def ingest_once(provider: OddsProvider) -> None:
         try:
             raw_events = await provider.fetch_odds_for_sport(sport_key)
         except Exception as e:
-            print(f"[ingest] fetch failed sport={sport_key}: {e}")
+            # httpx errors embed the request URL, which contains the apiKey query param
+            msg = str(e).replace(settings.ODDS_API_KEY, "***") if settings.ODDS_API_KEY else str(e)
+            print(f"[ingest] fetch failed sport={sport_key}: {type(e).__name__}: {msg}")
             continue
 
         with Session(engine) as session:
@@ -163,7 +165,7 @@ def main():
     if settings.MAX_QUOTE_AGE_SECONDS < settings.POLL_INTERVAL_SECONDS + 30:
         print(
             f"[worker] WARNING: MAX_QUOTE_AGE_SECONDS={settings.MAX_QUOTE_AGE_SECONDS} is shorter than "
-            f"POLL_INTERVAL_SECONDS={settings.POLL_INTERVAL_SECONDS}; using effective window "
+            f"POLL_INTERVAL_SECONDS+30={settings.POLL_INTERVAL_SECONDS + 30}; using effective window "
             f"{settings.effective_quote_age_seconds}s"
         )
     print("[worker] starting... poll=", settings.POLL_INTERVAL_SECONDS, "s")
@@ -172,7 +174,8 @@ def main():
             asyncio.run(ingest_once(provider))
             compute_arbs_once()
         except Exception as e:
-            print("[worker] loop error:", e)
+            msg = str(e).replace(settings.ODDS_API_KEY, "***") if settings.ODDS_API_KEY else str(e)
+            print("[worker] loop error:", msg)
         finally:
             import time
             time.sleep(settings.POLL_INTERVAL_SECONDS)

@@ -105,22 +105,18 @@ def upsert_opportunity(
     opp = session.exec(select(Opportunity).where(Opportunity.market_id == market_id)).first()
     if not opp:
         opp = Opportunity(market_id=market_id, roi_percent=roi_percent, sum_inverse=sum_inverse)
-        session.add(opp)
-        session.commit()
-        session.refresh(opp)
     else:
         opp.roi_percent = roi_percent
         opp.sum_inverse = sum_inverse
         opp.updated_at = utcnow()
-        session.add(opp)
-        session.commit()
-        session.refresh(opp)
+    session.add(opp)
+    session.flush()  # assigns opp.id without committing, so readers never see a half-written opportunity
 
-    # replace legs (simple MVP strategy)
+    # replace legs inside the same transaction as the opportunity update
     existing = session.exec(select(OpportunityLeg).where(OpportunityLeg.opportunity_id == opp.id)).all()
     for e in existing:
         session.delete(e)
-    session.commit()
+    session.flush()
 
     for (outcome_id, book_id, odds_decimal) in legs:
         session.add(OpportunityLeg(
@@ -130,6 +126,7 @@ def upsert_opportunity(
             odds_decimal=odds_decimal,
         ))
     session.commit()
+    session.refresh(opp)
     return opp
 
 def list_opportunities(session: Session, min_roi: float, sport_key: str | None, max_age_seconds: int | None):

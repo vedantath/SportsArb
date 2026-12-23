@@ -14,7 +14,7 @@ class Settings(BaseSettings):
 
     POLL_INTERVAL_SECONDS: int = 30
     MAX_QUOTE_AGE_SECONDS: int = 45
-    MIN_ROI_PERCENT: float = 0.5
+    MIN_ROI_PERCENT: float = 0.0  # storage floor; the UI slider does the user-facing filtering
 
     @property
     def effective_quote_age_seconds(self) -> int:
