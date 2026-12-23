@@ -34,6 +34,14 @@ class OddsProvider:
         async with httpx.AsyncClient(timeout=20) as client:
             r = await client.get(url, params=params)
             r.raise_for_status()
+            
+            # Log API usage from response headers
+            print(
+                f"[OddsAPI] cost={r.headers.get('x-requests-last')}, "
+                f"used={r.headers.get('x-requests-used')}, "
+                f"remaining={r.headers.get('x-requests-remaining')}"
+            )
+            
             return r.json()
 
     @staticmethod
