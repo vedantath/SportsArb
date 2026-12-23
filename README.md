@@ -8,7 +8,7 @@ A full-stack app that polls sportsbook odds, finds **arbitrage opportunities** (
 books that guarantee a profit whatever the result), and shows them in a live dashboard with a stake
 calculator. FastAPI + Postgres on the back end, Next.js + TypeScript on the front end.
 
-<!-- Add after deploying: **[Live demo](https://YOUR-APP.vercel.app/?source=demo)** -->
+**[Live demo](https://sportsarb-web.vercel.app/?source=demo)**
 
 ![Demo feed with simulated arbs](docs/screenshots/demo-feed.jpg)
 

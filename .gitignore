@@ -1,6 +1,6 @@
 .env
 log.txt
-
+DEPLOY.md
 # Python
 __pycache__/
 *.pyc
