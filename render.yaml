@@ -1,0 +1,38 @@
+# Render Blueprint: the API (with the live poller running in-process).
+# The frontend deploys to Vercel; see DEPLOY.md.
+services:
+  - type: web
+    name: sportsarb-api
+    runtime: docker
+    rootDir: backend
+    plan: free
+    healthCheckPath: /health
+    autoDeployTrigger: commit
+    envVars:
+      # --- secrets: Render prompts for these on first deploy; never put values in this file ---
+      - key: DATABASE_URL        # Neon connection string (postgresql://...?sslmode=require)
+        sync: false
+      - key: ODDS_API_KEY        # leave empty to run Demo-only
+        sync: false
+      - key: ALLOWED_ORIGINS     # your Vercel URL, e.g. https://sportsarb.vercel.app
+        sync: false
+      # --- config ---
+      - key: RUN_WORKER_IN_API   # free tier has no background workers, so poll inside the API
+        value: "true"
+      - key: ALLOW_LOCALHOST_ORIGINS
+        value: "false"
+      - key: TRUST_PROXY_HEADERS # Render's proxy sets X-Forwarded-For; needed for per-client rate limits
+        value: "true"
+      - key: RATE_LIMIT_PER_MINUTE
+        value: "120"
+      # Quota budget: the free Odds API tier is 500 requests/MONTH and each sport costs 1 per poll.
+      # 2 sports x 6 polls/day = 12/day = ~360/month, leaving headroom. Polling faster would exhaust it
+      # in days (the Demo option is what shows arbs continuously). Swap in whichever sports are in season.
+      - key: SPORT_KEYS
+        value: basketball_nba,americanfootball_nfl
+      - key: POLL_INTERVAL_SECONDS
+        value: "14400"           # every 4 hours
+      - key: MAX_QUOTE_AGE_SECONDS
+        value: "14430"           # must exceed the poll interval, or every quote is "stale" between polls
+      - key: QUOTA_FLOOR
+        value: "50"

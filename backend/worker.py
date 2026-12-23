@@ -1,5 +1,6 @@
 from __future__ import annotations
 import asyncio
+import threading
 from datetime import datetime, timedelta, timezone
 from sqlmodel import Session, select
 
@@ -212,6 +213,18 @@ def compute_arbs_once(provider: str | None = None) -> None:
             crud.upsert_opportunity(session, market_id=market.id, roi_percent=roi, sum_inverse=s, legs=legs)
 
 
+def run_loop(provider: OddsProvider, stop: threading.Event | None = None) -> None:
+    """Poll until `stop` is set (forever if None). Safe to run in a background thread."""
+    stop = stop or threading.Event()
+    while not stop.is_set():
+        try:
+            asyncio.run(live_cycle(provider))
+        except Exception as e:
+            msg = str(e).replace(settings.ODDS_API_KEY, "***") if settings.ODDS_API_KEY else str(e)
+            print("[worker] loop error:", msg)
+        stop.wait(settings.POLL_INTERVAL_SECONDS)  # returns early on shutdown
+
+
 def main():
     init_db()
 
@@ -227,16 +240,8 @@ def main():
             f"{settings.effective_quote_age_seconds}s"
         )
     print("[worker] starting... poll=", settings.POLL_INTERVAL_SECONDS, "s")
+    run_loop(provider)
 
-    import time
-    while True:
-        try:
-            asyncio.run(live_cycle(provider))
-        except Exception as e:
-            msg = str(e).replace(settings.ODDS_API_KEY, "***") if settings.ODDS_API_KEY else str(e)
-            print("[worker] loop error:", msg)
-        finally:
-            time.sleep(settings.POLL_INTERVAL_SECONDS)
 
 if __name__ == "__main__":
     main()

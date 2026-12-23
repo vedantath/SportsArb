@@ -14,6 +14,7 @@ import { EmptyState } from "@/components/EmptyState";
 import { SourceToggle } from "@/components/SourceToggle";
 import { DemoBanner } from "@/components/DemoBanner";
 import { LiveStatus } from "@/components/LiveStatus";
+import { Footer } from "@/components/Footer";
 import { usePersistedState } from "@/hooks/usePersistedState";
 
 const REFRESH_MS = 30_000;
@@ -145,6 +146,7 @@ export default function Page() {
           </>
         )}
       </main>
+      <Footer />
     </div>
   );
 }

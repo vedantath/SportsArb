@@ -1,10 +1,12 @@
 from __future__ import annotations
 from contextlib import asynccontextmanager
+import threading
 from datetime import datetime, timezone
 from typing import Literal
 import uuid
 
-from fastapi import FastAPI, Depends, HTTPException, Query
+from fastapi import FastAPI, Depends, HTTPException, Query, Request
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 from sqlmodel import Session, select
 
@@ -14,6 +16,7 @@ from .crud import list_opportunities, get_opportunity_detail, get_feed_state
 from .schemas import OpportunityOut, OpportunityDetailOut, OpportunityLegOut, CalcStakesIn, CalcStakesOut
 from .arb_math import calc_stakes
 from .sources import LIVE_PROVIDER
+from .ratelimit import SlidingWindowLimiter
 from .demo_feed import demo_opportunities
 from .models import OpportunityLeg, Book, Outcome, Market, Event, Opportunity
 
@@ -21,19 +24,59 @@ from .models import OpportunityLeg, Book, Outcome, Market, Event, Opportunity
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     init_db()
+    stop = threading.Event()
+    poller: threading.Thread | None = None
+    if settings.RUN_WORKER_IN_API:
+        if settings.ODDS_API_KEY:
+            import worker  # top-level module next to app/; imported lazily so tests and the API alone don't need it
+
+            poller = threading.Thread(target=worker.run_loop, args=(worker.OddsProvider(), stop), name="poller", daemon=True)
+            poller.start()
+            print("[api] live poller started in-process")
+        else:
+            print("[api] RUN_WORKER_IN_API is set but ODDS_API_KEY is empty: live feed disabled (Demo still works)")
     yield
+    stop.set()
+    if poller:
+        poller.join(timeout=5)
 
 
 app = FastAPI(title="Arbitrage MVP API", version="0.1.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],  # dev web
-    allow_origin_regex=r"http://(localhost|127\.0\.0\.1):\d+",  # Next falls back to 3001+ if 3000 is busy
-    allow_credentials=True,
-    allow_methods=["*"],
+    allow_origins=settings.allowed_origins_list,
+    # Next falls back to 3001+ if 3000 is busy; disabled in production via ALLOW_LOCALHOST_ORIGINS=false
+    allow_origin_regex=r"http://(localhost|127\.0\.0\.1):\d+" if settings.ALLOW_LOCALHOST_ORIGINS else None,
+    allow_credentials=False,  # the API has no cookies or auth, so credentialed CORS buys nothing
+    allow_methods=["GET", "POST", "OPTIONS"],
     allow_headers=["*"],
 )
+
+limiter = SlidingWindowLimiter(settings.RATE_LIMIT_PER_MINUTE)
+
+
+def _client_ip(request: Request) -> str:
+    if settings.TRUST_PROXY_HEADERS:
+        fwd = request.headers.get("x-forwarded-for")
+        if fwd:
+            return fwd.split(",")[0].strip()  # the proxy appends the real client first
+    return request.client.host if request.client else "unknown"
+
+
+@app.middleware("http")
+async def protect(request: Request, call_next):
+    if request.method != "OPTIONS" and request.url.path != "/health":  # CORS preflights and health checks are free
+        allowed, retry_after = limiter.check(_client_ip(request))
+        if not allowed:
+            return JSONResponse(
+                {"detail": "Too many requests"},
+                status_code=429,
+                headers={"Retry-After": str(int(retry_after) + 1)},
+            )
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    return response
 
 
 def get_session():
