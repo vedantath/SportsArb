@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { Opportunity, Sport } from "@/types/arbitrage";
-import { fetchOpportunities } from "@/lib/api";
+import { fetchOpportunities, fetchMeta, withFreshness, DEFAULT_FRESH_SECONDS } from "@/lib/api";
+import { useNow } from "@/hooks/useNow";
 import { mockOpportunities } from "@/data/mockOpportunities";
 import { Header } from "@/components/Header";
 import { StatsBar } from "@/components/StatsBar";
@@ -20,6 +21,7 @@ export default function Page() {
   const [opportunities, setOpportunities] = useState<Opportunity[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [freshSeconds, setFreshSeconds] = useState(DEFAULT_FRESH_SECONDS);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [sport, setSport] = useState<Sport | "all">("all");
   const [minRoi, setMinRoi] = usePersistedState<number>("sportsarb:minRoi", 0, isFiniteNumber);
@@ -33,7 +35,11 @@ export default function Page() {
       return;
     }
     try {
-      const data = await fetchOpportunities(signal);
+      const [data, meta] = await Promise.all([
+        fetchOpportunities(signal),
+        fetchMeta(signal).catch(() => null), // older backend without /meta: keep the default window
+      ]);
+      if (meta) setFreshSeconds(meta.freshWindowSeconds);
       setOpportunities(data);
       setError(null);
     } catch (e) {
@@ -54,13 +60,19 @@ export default function Page() {
     };
   }, [load]);
 
+  const now = useNow(10_000);
+  const live = useMemo(
+    () => opportunities.map((o) => withFreshness(o, freshSeconds, now)),
+    [opportunities, freshSeconds, now],
+  );
+
   const filtered = useMemo(
-    () => opportunities.filter((o) => (sport === "all" || o.sport === sport) && o.roi >= minRoi),
-    [opportunities, sport, minRoi],
+    () => live.filter((o) => (sport === "all" || o.sport === sport) && o.roi >= minRoi),
+    [live, sport, minRoi],
   );
 
   // Look the selection up by id so it follows refreshes (and clears if the arb disappears).
-  const selected = selectedId ? opportunities.find((o) => o.id === selectedId) ?? null : null;
+  const selected = selectedId ? live.find((o) => o.id === selectedId) ?? null : null;
 
   return (
     <div className="min-h-screen">
@@ -76,7 +88,7 @@ export default function Page() {
               onSportChange={setSport}
               minRoi={minRoi}
               onMinRoiChange={setMinRoi}
-              maxRoi={Math.max(5, Math.ceil(Math.max(0, ...opportunities.map((o) => o.roi))), Math.ceil(minRoi))}
+              maxRoi={Math.max(5, Math.ceil(Math.max(0, ...live.map((o) => o.roi))), Math.ceil(minRoi))}
             />
             {error && (
               <div className="glass-card rounded-xl p-4 mb-6 text-sm text-[hsl(var(--warning))]">

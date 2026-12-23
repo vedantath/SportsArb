@@ -45,7 +45,7 @@ export const mockOpportunities: Opportunity[] = [
       { outcome: "home", label: "Mississippi State", odds: 1.62, bookName: "BetMGM" },
       { outcome: "away", label: "Wake Forest", odds: 2.65, bookName: "Bovada" },
     ],
-    updatedAt: new Date(now - 1000 * 200),
+    updatedAt: new Date(now - 1000 * 400),
     isFresh: false,
   },
 ];

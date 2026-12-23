@@ -3,8 +3,8 @@ import { sportFromKey } from "@/lib/sports";
 
 const API_BASE = (process.env.NEXT_PUBLIC_API_BASE ?? "http://localhost:8000").replace(/\/$/, "");
 
-/** A quote counts as "fresh" if the opportunity was refreshed within this window (worker polls every 5 min). */
-export const FRESH_SECONDS = 330;
+/** Fallback only; the real window comes from the backend's /meta (poll interval + buffer). */
+export const DEFAULT_FRESH_SECONDS = 330;
 
 // ---- Backend response shapes (snake_case) ----
 interface ApiLeg {
@@ -33,7 +33,17 @@ export function parseUtc(s: string): Date {
   return new Date(hasTz ? s : `${s}Z`);
 }
 
-export function mapOpportunity(o: ApiOpportunity, now: number = Date.now()): Opportunity | null {
+/** Freshness is a function of "now", so recompute it at render time rather than trusting fetch time. */
+export function withFreshness(o: Opportunity, freshSeconds: number, now: number): Opportunity {
+  const isFresh = (now - o.updatedAt.getTime()) / 1000 <= freshSeconds;
+  return o.isFresh === isFresh ? o : { ...o, isFresh };
+}
+
+export function mapOpportunity(
+  o: ApiOpportunity,
+  freshSeconds: number = DEFAULT_FRESH_SECONDS,
+  now: number = Date.now(),
+): Opportunity | null {
   const sport = sportFromKey(o.sport_key);
   if (!sport || !o.commence_time || o.legs.length < 2) return null;
 
@@ -59,14 +69,25 @@ export function mapOpportunity(o: ApiOpportunity, now: number = Date.now()): Opp
     roi: o.roi_percent,
     legs,
     updatedAt,
-    isFresh: (now - updatedAt.getTime()) / 1000 <= FRESH_SECONDS,
+    isFresh: (now - updatedAt.getTime()) / 1000 <= freshSeconds,
   };
+}
+
+export interface ApiMeta {
+  pollIntervalSeconds: number;
+  freshWindowSeconds: number;
+}
+
+export async function fetchMeta(signal?: AbortSignal): Promise<ApiMeta> {
+  const res = await fetch(`${API_BASE}/meta`, { signal, cache: "no-store" });
+  if (!res.ok) throw new Error(`API responded ${res.status}`);
+  const m = (await res.json()) as { poll_interval_seconds: number; fresh_window_seconds: number };
+  return { pollIntervalSeconds: m.poll_interval_seconds, freshWindowSeconds: m.fresh_window_seconds };
 }
 
 export async function fetchOpportunities(signal?: AbortSignal): Promise<Opportunity[]> {
   const res = await fetch(`${API_BASE}/opportunities?min_roi=0`, { signal, cache: "no-store" });
   if (!res.ok) throw new Error(`API responded ${res.status}`);
   const data = (await res.json()) as ApiOpportunity[];
-  const now = Date.now();
-  return data.map((o) => mapOpportunity(o, now)).filter((o): o is Opportunity => o !== null);
+  return data.map((o) => mapOpportunity(o)).filter((o): o is Opportunity => o !== null);
 }
