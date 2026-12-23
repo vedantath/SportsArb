@@ -40,6 +40,7 @@ Copy `.env.example` to `.env` and fill:
 - `SPORT_KEYS` (defaults include NBA/NFL/NCAAF)
 - `MARKETS` (defaults to h2h)
 - `REGIONS` (provider-specific; keep default unless needed)
+- `SKIP_CONDITIONAL_EVENTS` (default `true`): ignore hypothetical playoff pairings, i.e. events whose teams appear in several events at the same kickoff
 
 ```bash
 cp .env.example .env

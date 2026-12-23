@@ -25,7 +25,7 @@ export function Header({ opportunityCount }: HeaderProps) {
           <div className="flex items-center gap-4">
             <Badge variant="fresh" className="gap-1.5 py-1.5 px-3">
               <Zap className="w-3.5 h-3.5" />
-              {opportunityCount} Live
+              {opportunityCount} {opportunityCount === 1 ? "Opportunity" : "Opportunities"}
             </Badge>
           </div>
         </div>

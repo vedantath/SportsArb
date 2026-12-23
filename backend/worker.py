@@ -9,6 +9,7 @@ from app.provider_oddsapi import OddsProvider
 from app import crud
 from app.models import Market, Outcome, OddsLatest, Event, Opportunity, OpportunityLeg
 from app.arb_math import inverse_sum, arb_roi_percent
+from app.event_filters import find_conditional_event_ids
 
 #not timezone aware yet
 def utcnow_naive() -> datetime:
@@ -87,10 +88,22 @@ def compute_arbs_once() -> None:
     with Session(engine) as session:
         markets = session.exec(select(Market).where(Market.market_key == "h2h")).all()
 
+        conditional_ids: set = set()
+        if settings.SKIP_CONDITIONAL_EVENTS:
+            upcoming = session.exec(select(Event).where(Event.commence_time > utcnow_naive())).all()
+            conditional_ids = find_conditional_event_ids(upcoming)
+            if conditional_ids:
+                print(f"[arbs] skipping {len(conditional_ids)} conditional events (same teams, same kickoff)")
+
         for market in markets:
             # 1) Skip started games (and remove stale opps)
             event = session.get(Event, market.event_id)
             if event and event.commence_time <= utcnow_naive():
+                _delete_opportunity_for_market(session, market.id)
+                continue
+
+            # 1b) Skip conditional matchups that aren't real scheduled games
+            if market.event_id in conditional_ids:
                 _delete_opportunity_for_market(session, market.id)
                 continue
 

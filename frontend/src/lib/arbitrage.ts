@@ -82,7 +82,7 @@ export function getRoiTier(roi: number): "high" | "medium" | "low" {
 
 export function getTimeUntil(date: Date, now: number = Date.now()): string {
   const ms = date.getTime() - now;
-  if (ms <= 0) return "Live";
+  if (ms <= 0) return "In progress";
 
   const totalMinutes = Math.floor(ms / 60000);
   const days = Math.floor(totalMinutes / (60 * 24));

@@ -37,7 +37,7 @@ export function OpportunityCard({ opportunity, onSelect }: OpportunityCardProps)
           {opportunity.isFresh ? (
             <Badge variant="fresh" className="gap-1">
               <Zap className="w-3 h-3" />
-              Live
+              Fresh
             </Badge>
           ) : (
             <Badge variant="stale">{timeSinceUpdate}s ago</Badge>

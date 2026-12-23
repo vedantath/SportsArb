@@ -18,6 +18,9 @@ class Settings(BaseSettings):
     # (gap >= poll interval) is rejected when this is lower than POLL_INTERVAL_SECONDS.
     MAX_QUOTE_SKEW_SECONDS: int = 180
     MIN_ROI_PERCENT: float = 0.0  # storage floor; the UI slider does the user-facing filtering
+    # Skip events whose teams appear in several events at the same kickoff
+    # (conditional playoff pairings that aren't actually scheduled games).
+    SKIP_CONDITIONAL_EVENTS: bool = True
 
     @property
     def effective_quote_age_seconds(self) -> int:

@@ -69,7 +69,7 @@ describe("formatting", () => {
 
   it("formats time until kickoff relative to a given now", () => {
     const now = Date.parse("2026-12-22T12:00:00Z");
-    expect(getTimeUntil(new Date(now - 1), now)).toBe("Live");
+    expect(getTimeUntil(new Date(now - 1), now)).toBe("In progress");
     expect(getTimeUntil(new Date(now + 45 * 60_000), now)).toBe("45m");
     expect(getTimeUntil(new Date(now + 125 * 60_000), now)).toBe("2h 5m");
     expect(getTimeUntil(new Date(now + (26 * 60) * 60_000), now)).toBe("1d 2h");
