@@ -1,5 +1,6 @@
 import { Sport } from '@/types/arbitrage';
 import { cn } from '@/lib/utils';
+import { sportLabels, sportColors } from '@/lib/sports';
 
 interface SportFilterProps {
   selectedSport: Sport | 'all';
@@ -8,9 +9,11 @@ interface SportFilterProps {
 
 const sports: { value: Sport | 'all'; label: string; color: string }[] = [
   { value: 'all', label: 'All Sports', color: 'bg-primary/20 text-primary border-primary/30' },
-  { value: 'nba', label: 'NBA', color: 'bg-orange-500/20 text-orange-400 border-orange-500/30' },
-  { value: 'nfl', label: 'NFL', color: 'bg-blue-500/20 text-blue-400 border-blue-500/30' },
-  { value: 'ncaaf', label: 'NCAAF', color: 'bg-red-500/20 text-red-400 border-red-500/30' },
+  ...(Object.keys(sportLabels) as Sport[]).map((s) => ({
+    value: s,
+    label: sportLabels[s],
+    color: sportColors[s],
+  })),
 ];
 
 export function SportFilter({ selectedSport, onSelect }: SportFilterProps) {

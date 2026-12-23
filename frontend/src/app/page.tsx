@@ -14,13 +14,15 @@ import { usePersistedState } from "@/hooks/usePersistedState";
 
 const REFRESH_MS = 30_000;
 
+const isFiniteNumber = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0;
+
 export default function Page() {
   const [opportunities, setOpportunities] = useState<Opportunity[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [sport, setSport] = useState<Sport | "all">("all");
-  const [minRoi, setMinRoi] = usePersistedState<number>("sportsarb:minRoi", 0);
+  const [minRoi, setMinRoi] = usePersistedState<number>("sportsarb:minRoi", 0, isFiniteNumber);
 
   const load = useCallback(async (signal?: AbortSignal) => {
     // Preview the UI with sample data: http://localhost:3000/?demo=1 (dev only)
@@ -74,6 +76,7 @@ export default function Page() {
               onSportChange={setSport}
               minRoi={minRoi}
               onMinRoiChange={setMinRoi}
+              maxRoi={Math.max(5, Math.ceil(Math.max(0, ...opportunities.map((o) => o.roi))), Math.ceil(minRoi))}
             />
             {error && (
               <div className="glass-card rounded-xl p-4 mb-6 text-sm text-[hsl(var(--warning))]">

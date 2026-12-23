@@ -105,13 +105,13 @@ export function StakeCalculator({ opportunity, onBack }: StakeCalculatorProps) {
               <div>
                 <div className="text-sm text-muted-foreground mb-1">Profit</div>
                 <div className="text-2xl font-mono font-bold text-profit">
-                  ${calculation.guaranteedProfit.toFixed(2)}
+                  {calculation.guaranteedProfit < 0 ? '-' : ''}${Math.abs(calculation.guaranteedProfit).toFixed(2)}
                 </div>
               </div>
               <div>
                 <div className="text-sm text-muted-foreground mb-1">ROI</div>
                 <div className="text-2xl font-mono font-bold text-profit">
-                  +{calculation.roi.toFixed(2)}%
+                  {calculation.roi >= 0 ? '+' : ''}{calculation.roi.toFixed(2)}%
                 </div>
               </div>
             </div>

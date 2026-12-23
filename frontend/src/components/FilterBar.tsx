@@ -8,13 +8,15 @@ interface FilterBarProps {
   onSportChange: (sport: Sport | 'all') => void;
   minRoi: number;
   onMinRoiChange: (roi: number) => void;
+  maxRoi?: number;
 }
 
 export function FilterBar({ 
   selectedSport, 
   onSportChange, 
   minRoi, 
-  onMinRoiChange 
+  onMinRoiChange,
+  maxRoi = 5,
 }: FilterBarProps) {
   return (
     <div className="glass-card rounded-xl p-4 mb-6">
@@ -32,7 +34,7 @@ export function FilterBar({
             value={[minRoi]}
             onValueChange={([val]) => onMinRoiChange(val)}
             min={0}
-            max={5}
+            max={maxRoi}
             step={0.1}
             className="py-2"
           />

@@ -4,7 +4,11 @@ import { useCallback, useSyncExternalStore } from "react";
  * useState-like hook backed by localStorage. Renders `initial` on the server and
  * first client pass (no hydration mismatch), then switches to the stored value.
  */
-export function usePersistedState<T>(key: string, initial: T): [T, (v: T) => void] {
+export function usePersistedState<T>(
+  key: string,
+  initial: T,
+  isValid: (v: unknown) => v is T = (_v): _v is T => true,
+): [T, (v: T) => void] {
   const subscribe = useCallback(
     (cb: () => void) => {
       const onStorage = (e: StorageEvent) => {
@@ -23,14 +27,21 @@ export function usePersistedState<T>(key: string, initial: T): [T, (v: T) => voi
   // Snapshot is the raw string so it stays referentially stable between reads.
   const raw = useSyncExternalStore(
     subscribe,
-    () => window.localStorage.getItem(key),
+    () => {
+      try {
+        return window.localStorage.getItem(key);
+      } catch {
+        return null; // storage blocked (private mode, etc.)
+      }
+    },
     () => null,
   );
 
   let value = initial;
   if (raw !== null) {
     try {
-      value = JSON.parse(raw) as T;
+      const parsed: unknown = JSON.parse(raw);
+      value = isValid(parsed) ? parsed : initial;
     } catch {
       value = initial;
     }
@@ -38,7 +49,11 @@ export function usePersistedState<T>(key: string, initial: T): [T, (v: T) => voi
 
   const set = useCallback(
     (v: T) => {
-      window.localStorage.setItem(key, JSON.stringify(v));
+      try {
+        window.localStorage.setItem(key, JSON.stringify(v));
+      } catch {
+        /* ignore quota / blocked storage */
+      }
       window.dispatchEvent(new Event(`persisted:${key}`));
     },
     [key],
