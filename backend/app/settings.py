@@ -22,6 +22,10 @@ class Settings(BaseSettings):
     # (conditional playoff pairings that aren't actually scheduled games).
     SKIP_CONDITIONAL_EVENTS: bool = True
 
+    # Publish simulated (clearly labeled) fixtures so the hosted demo always has arbs to show.
+    DEMO_MODE: bool = False
+    DEMO_TICK_SECONDS: int = 20
+
     @property
     def effective_quote_age_seconds(self) -> int:
         """Quotes are only refreshed once per poll, so the freshness window

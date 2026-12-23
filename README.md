@@ -40,6 +40,7 @@ Copy `.env.example` to `.env` and fill:
 - `SPORT_KEYS` (defaults include NBA/NFL/NCAAF)
 - `MARKETS` (defaults to h2h)
 - `REGIONS` (provider-specific; keep default unless needed)
+- `DEMO_MODE` (default `false`): the worker also publishes **simulated** fixtures (fictional teams, prices that drift so arbs open and close). They go through the same arb detection as real odds, are tagged `source=demo`, and the UI labels them clearly. Works with no `ODDS_API_KEY`, so a hosted demo is never empty. `DEMO_TICK_SECONDS` controls how often prices move.
 - `SKIP_CONDITIONAL_EVENTS` (default `true`): ignore hypothetical playoff pairings, i.e. events whose teams appear in several events at the same kickoff
 
 ```bash

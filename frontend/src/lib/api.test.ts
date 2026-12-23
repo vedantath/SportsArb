@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { mapOpportunity, parseUtc, withFreshness } from "@/lib/api";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { fetchMeta, fetchOpportunities, mapOpportunity, parseUtc, withFreshness } from "@/lib/api";
 
 const NOW = Date.parse("2026-12-22T12:00:00Z");
 
@@ -101,5 +101,34 @@ describe("withFreshness", () => {
   it("respects a different window", () => {
     const o = mapOpportunity(apiOpp(), 330, NOW)!;
     expect(withFreshness(o, 30, NOW).isFresh).toBe(false); // 120s old, 30s window
+  });
+});
+
+describe("source handling", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("maps source, defaulting to live for older backends", () => {
+    expect(mapOpportunity(apiOpp({ source: "demo" }), 330, NOW)!.source).toBe("demo");
+    expect(mapOpportunity(apiOpp({ source: "live" }), 330, NOW)!.source).toBe("live");
+    expect(mapOpportunity(apiOpp(), 330, NOW)!.source).toBe("live");
+    expect(mapOpportunity(apiOpp({ source: "weird" }), 330, NOW)!.source).toBe("live");
+  });
+
+  it("requests the chosen source from the API", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => [] });
+    vi.stubGlobal("fetch", fetchMock);
+    await fetchOpportunities("demo");
+    expect(fetchMock.mock.calls[0][0]).toContain("source=demo");
+    await fetchOpportunities("live");
+    expect(fetchMock.mock.calls[1][0]).toContain("source=live");
+  });
+
+  it("reads demo availability from /meta, false when absent", async () => {
+    const meta = (extra: object) =>
+      vi.fn().mockResolvedValue({ ok: true, json: async () => ({ poll_interval_seconds: 300, fresh_window_seconds: 330, ...extra }) });
+    vi.stubGlobal("fetch", meta({ demo_available: true }));
+    expect((await fetchMeta()).demoAvailable).toBe(true);
+    vi.stubGlobal("fetch", meta({}));
+    expect((await fetchMeta()).demoAvailable).toBe(false);
   });
 });

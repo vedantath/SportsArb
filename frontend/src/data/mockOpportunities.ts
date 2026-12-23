@@ -17,6 +17,7 @@ export const mockOpportunities: Opportunity[] = [
     ],
     updatedAt: new Date(now - 1000 * 25),
     isFresh: true,
+    source: 'demo',
   },
   {
     id: "mock-2",
@@ -32,6 +33,7 @@ export const mockOpportunities: Opportunity[] = [
     ],
     updatedAt: new Date(now - 1000 * 80),
     isFresh: true,
+    source: 'demo',
   },
   {
     id: "mock-3",
@@ -47,5 +49,6 @@ export const mockOpportunities: Opportunity[] = [
     ],
     updatedAt: new Date(now - 1000 * 400),
     isFresh: false,
+    source: 'demo',
   },
 ];

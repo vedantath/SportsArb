@@ -10,6 +10,8 @@ from app import crud
 from app.models import Market, Outcome, OddsLatest, Event, Opportunity, OpportunityLeg
 from app.arb_math import inverse_sum, arb_roi_percent
 from app.event_filters import find_conditional_event_ids
+from app.sources import LIVE_PROVIDER, DEMO_PROVIDER
+from app import demo_feed
 
 #not timezone aware yet
 def utcnow_naive() -> datetime:
@@ -81,12 +83,16 @@ def _delete_opportunity_for_market(session: Session, market_id):
 
         
 
-def compute_arbs_once() -> None:
+def compute_arbs_once(provider: str | None = None) -> None:
+    """Recompute opportunities. `provider` limits work to one feed's markets (None = all)."""
     max_age = settings.effective_quote_age_seconds
     min_roi = settings.MIN_ROI_PERCENT
 
     with Session(engine) as session:
-        markets = session.exec(select(Market).where(Market.market_key == "h2h")).all()
+        stmt = select(Market).where(Market.market_key == "h2h")
+        if provider:
+            stmt = stmt.join(Event, Event.id == Market.event_id).where(Event.provider == provider)
+        markets = session.exec(stmt).all()
 
         conditional_ids: set = set()
         if settings.SKIP_CONDITIONAL_EVENTS:
@@ -167,31 +173,51 @@ def compute_arbs_once() -> None:
             crud.upsert_opportunity(session, market_id=market.id, roi_percent=roi, sum_inverse=s, legs=legs)
 
 
+def demo_once() -> None:
+    with Session(engine) as session:
+        demo_feed.tick(session, utcnow_naive())
+    compute_arbs_once(DEMO_PROVIDER)
+
+
 def main():
     init_db()
-    provider = OddsProvider()
+    live_enabled = bool(settings.ODDS_API_KEY)
+    demo_enabled = settings.DEMO_MODE
+    provider = OddsProvider() if live_enabled else None
 
-    if not settings.ODDS_API_KEY:
-        print("ERROR: ODDS_API_KEY is empty. Set it in backend/.env")
+    if not (live_enabled or demo_enabled):
+        print("ERROR: nothing to run. Set ODDS_API_KEY (live) and/or DEMO_MODE=true in backend/.env")
         return
+    if not live_enabled:
+        print("[worker] ODDS_API_KEY is empty: live feed disabled, running demo feed only")
 
-    if settings.MAX_QUOTE_AGE_SECONDS < settings.POLL_INTERVAL_SECONDS + 30:
+    if live_enabled and settings.MAX_QUOTE_AGE_SECONDS < settings.POLL_INTERVAL_SECONDS + 30:
         print(
             f"[worker] WARNING: MAX_QUOTE_AGE_SECONDS={settings.MAX_QUOTE_AGE_SECONDS} is shorter than "
             f"POLL_INTERVAL_SECONDS+30={settings.POLL_INTERVAL_SECONDS + 30}; using effective window "
             f"{settings.effective_quote_age_seconds}s"
         )
-    print("[worker] starting... poll=", settings.POLL_INTERVAL_SECONDS, "s")
+    print(f"[worker] starting... live={live_enabled} (poll={settings.POLL_INTERVAL_SECONDS}s) "
+          f"demo={demo_enabled} (tick={settings.DEMO_TICK_SECONDS}s)")
+
+    import time
+    next_live = 0.0
     while True:
         try:
-            asyncio.run(ingest_once(provider))
-            compute_arbs_once()
+            if live_enabled and time.monotonic() >= next_live:
+                next_live = time.monotonic() + settings.POLL_INTERVAL_SECONDS
+                asyncio.run(ingest_once(provider))
+                compute_arbs_once(LIVE_PROVIDER)
+            if demo_enabled:
+                demo_once()
         except Exception as e:
             msg = str(e).replace(settings.ODDS_API_KEY, "***") if settings.ODDS_API_KEY else str(e)
             print("[worker] loop error:", msg)
         finally:
-            import time
-            time.sleep(settings.POLL_INTERVAL_SECONDS)
+            if demo_enabled:
+                time.sleep(settings.DEMO_TICK_SECONDS)
+            else:
+                time.sleep(max(1.0, next_live - time.monotonic()))
 
 if __name__ == "__main__":
     main()

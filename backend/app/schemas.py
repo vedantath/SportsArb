@@ -26,6 +26,7 @@ class OpportunityOut(BaseModel):
     home_team: str
     away_team: str
     market_key: str
+    source: str = "live"  # "live" (real odds) or "demo" (simulated)
 
     # best leg per outcome (populated by the list endpoint; detail returns legs separately)
     legs: List[OpportunityLegOut] = Field(default_factory=list)

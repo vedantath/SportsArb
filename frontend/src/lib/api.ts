@@ -1,4 +1,4 @@
-import type { Opportunity, OpportunityLeg } from "@/types/arbitrage";
+import type { Opportunity, OpportunityLeg, Source } from "@/types/arbitrage";
 import { sportFromKey } from "@/lib/sports";
 
 const API_BASE = (process.env.NEXT_PUBLIC_API_BASE ?? "http://localhost:8000").replace(/\/$/, "");
@@ -24,6 +24,7 @@ interface ApiOpportunity {
   home_team: string;
   away_team: string;
   market_key: string;
+  source?: string; // absent on older backends: treat as live
   legs: ApiLeg[];
 }
 
@@ -70,23 +71,34 @@ export function mapOpportunity(
     legs,
     updatedAt,
     isFresh: (now - updatedAt.getTime()) / 1000 <= freshSeconds,
+    source: o.source === "demo" ? "demo" : "live",
   };
 }
 
 export interface ApiMeta {
   pollIntervalSeconds: number;
   freshWindowSeconds: number;
+  /** Backend is publishing simulated fixtures, so the Demo source is available. */
+  demoAvailable: boolean;
 }
 
 export async function fetchMeta(signal?: AbortSignal): Promise<ApiMeta> {
   const res = await fetch(`${API_BASE}/meta`, { signal, cache: "no-store" });
   if (!res.ok) throw new Error(`API responded ${res.status}`);
-  const m = (await res.json()) as { poll_interval_seconds: number; fresh_window_seconds: number };
-  return { pollIntervalSeconds: m.poll_interval_seconds, freshWindowSeconds: m.fresh_window_seconds };
+  const m = (await res.json()) as {
+    poll_interval_seconds: number;
+    fresh_window_seconds: number;
+    demo_available?: boolean;
+  };
+  return {
+    pollIntervalSeconds: m.poll_interval_seconds,
+    freshWindowSeconds: m.fresh_window_seconds,
+    demoAvailable: m.demo_available === true,
+  };
 }
 
-export async function fetchOpportunities(signal?: AbortSignal): Promise<Opportunity[]> {
-  const res = await fetch(`${API_BASE}/opportunities?min_roi=0`, { signal, cache: "no-store" });
+export async function fetchOpportunities(source: Source, signal?: AbortSignal): Promise<Opportunity[]> {
+  const res = await fetch(`${API_BASE}/opportunities?min_roi=0&source=${source}`, { signal, cache: "no-store" });
   if (!res.ok) throw new Error(`API responded ${res.status}`);
   const data = (await res.json()) as ApiOpportunity[];
   return data.map((o) => mapOpportunity(o)).filter((o): o is Opportunity => o !== null);

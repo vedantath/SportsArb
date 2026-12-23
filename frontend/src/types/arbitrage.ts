@@ -1,5 +1,8 @@
 export type Sport = 'nba' | 'nfl' | 'ncaaf' | 'mlb' | 'nhl' | 'soccer';
 
+/** "live" = real odds from the provider, "demo" = simulated fixtures. */
+export type Source = 'live' | 'demo';
+
 export interface Book {
   id: string;
   name: string;
@@ -34,6 +37,7 @@ export interface Opportunity {
   legs: OpportunityLeg[];
   updatedAt: Date;
   isFresh: boolean;
+  source: Source;
 }
 
 export interface StakeCalculation {

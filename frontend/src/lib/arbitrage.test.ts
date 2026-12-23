@@ -13,6 +13,7 @@ function opp(odds: number[]): Opportunity {
     roi: 0,
     updatedAt: new Date(),
     isFresh: true,
+    source: "live",
     legs: odds.map((o, i) => ({ outcome: i ? "away" : "home", label: `L${i}`, odds: o, bookName: `B${i}` })),
   };
 }

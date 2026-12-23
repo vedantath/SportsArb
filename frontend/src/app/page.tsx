@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { Opportunity, Sport } from "@/types/arbitrage";
+import type { Opportunity, Source, Sport } from "@/types/arbitrage";
 import { fetchOpportunities, fetchMeta, withFreshness, DEFAULT_FRESH_SECONDS } from "@/lib/api";
 import { useNow } from "@/hooks/useNow";
 import { mockOpportunities } from "@/data/mockOpportunities";
@@ -11,6 +11,8 @@ import { FilterBar } from "@/components/FilterBar";
 import { OpportunityCard } from "@/components/OpportunityCard";
 import { StakeCalculator } from "@/components/StakeCalculator";
 import { EmptyState } from "@/components/EmptyState";
+import { SourceToggle } from "@/components/SourceToggle";
+import { DemoBanner } from "@/components/DemoBanner";
 import { usePersistedState } from "@/hooks/usePersistedState";
 
 const REFRESH_MS = 30_000;
@@ -22,11 +24,15 @@ export default function Page() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [freshSeconds, setFreshSeconds] = useState(DEFAULT_FRESH_SECONDS);
+  const [demoAvailable, setDemoAvailable] = useState(false);
+  // null until /meta tells us whether the demo feed exists, so we never flash the wrong source
+  const [source, setSource] = useState<Source | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [sport, setSport] = useState<Sport | "all">("all");
   const [minRoi, setMinRoi] = usePersistedState<number>("sportsarb:minRoi", 0, isFiniteNumber);
 
   const load = useCallback(async (signal?: AbortSignal) => {
+    if (!source) return;
     // Preview the UI with sample data: http://localhost:3000/?demo=1 (dev only)
     if (process.env.NODE_ENV !== "production" && new URLSearchParams(window.location.search).has("demo")) {
       setOpportunities(mockOpportunities);
@@ -36,10 +42,13 @@ export default function Page() {
     }
     try {
       const [data, meta] = await Promise.all([
-        fetchOpportunities(signal),
+        fetchOpportunities(source, signal),
         fetchMeta(signal).catch(() => null), // older backend without /meta: keep the default window
       ]);
-      if (meta) setFreshSeconds(meta.freshWindowSeconds);
+      if (meta) {
+        setFreshSeconds(meta.freshWindowSeconds);
+        setDemoAvailable(meta.demoAvailable);
+      }
       setOpportunities(data);
       setError(null);
     } catch (e) {
@@ -48,6 +57,28 @@ export default function Page() {
     } finally {
       setLoading(false);
     }
+  }, [source]);
+
+  // Pick the starting source once: Demo when the backend offers it (so a visitor never lands on an empty page).
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchMeta(controller.signal)
+      .then((m) => {
+        setFreshSeconds(m.freshWindowSeconds);
+        setDemoAvailable(m.demoAvailable);
+        setSource(m.demoAvailable ? "demo" : "live");
+      })
+      .catch((e) => {
+        if ((e as Error).name !== "AbortError") setSource("live"); // older backend / API down: live view reports the error
+      });
+    return () => controller.abort();
+  }, []);
+
+  const changeSource = useCallback((next: Source) => {
+    setSource(next);
+    setOpportunities([]); // don't show the other feed's cards while the new one loads
+    setLoading(true);
+    setSelectedId(null);
   }, []);
 
   useEffect(() => {
@@ -82,6 +113,12 @@ export default function Page() {
           <StakeCalculator opportunity={selected} onBack={() => setSelectedId(null)} />
         ) : (
           <>
+            {demoAvailable && source && (
+              <div className="flex justify-end mb-4">
+                <SourceToggle source={source} onChange={changeSource} />
+              </div>
+            )}
+            {source === "demo" && <DemoBanner />}
             <StatsBar opportunities={filtered} />
             <FilterBar
               selectedSport={sport}
@@ -92,13 +129,16 @@ export default function Page() {
             />
             {error && (
               <div className="glass-card rounded-xl p-4 mb-6 text-sm text-[hsl(var(--warning))]">
-                Couldn&apos;t reach the API ({error}). Is the backend running on port 8000? Retrying every 30s.
+                Couldn&apos;t reach the API ({error}). Retrying every 30s.
               </div>
             )}
             {loading ? (
               <p className="text-center text-muted-foreground py-16">Loading opportunities…</p>
             ) : filtered.length === 0 && !error ? (
-              <EmptyState />
+              <EmptyState
+                source={source ?? "live"}
+                onSwitchToDemo={demoAvailable && source === "live" ? () => changeSource("demo") : undefined}
+              />
             ) : (
               <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
                 {filtered.map((o) => (

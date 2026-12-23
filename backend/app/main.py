@@ -1,5 +1,6 @@
 from __future__ import annotations
 from contextlib import asynccontextmanager
+from typing import Literal
 import uuid
 
 from fastapi import FastAPI, Depends, HTTPException, Query
@@ -11,6 +12,7 @@ from .settings import settings
 from .crud import list_opportunities, get_opportunity_detail
 from .schemas import OpportunityOut, OpportunityDetailOut, OpportunityLegOut, CalcStakesIn, CalcStakesOut
 from .arb_math import calc_stakes
+from .sources import PROVIDER_FOR_SOURCE, source_for_provider
 from .models import OpportunityLeg, Book, Outcome, Market, Event, Opportunity
 
 
@@ -54,6 +56,7 @@ def _build_opportunity_out(
         home_team=event.home_team if event else "",
         away_team=event.away_team if event else "",
         market_key=market.market_key if market else "",
+        source=source_for_provider(event.provider if event else None),
         legs=legs or [],
     )
 
@@ -95,6 +98,7 @@ def meta():
     return {
         "poll_interval_seconds": settings.POLL_INTERVAL_SECONDS,
         "fresh_window_seconds": settings.effective_quote_age_seconds,
+        "demo_available": settings.DEMO_MODE,
     }
 
 
@@ -103,9 +107,18 @@ def opportunities(
     min_roi: float = Query(0.0, description="Minimum ROI percent"),
     sport_key: str | None = Query(None),
     max_age_seconds: int | None = Query(None),
+    source: Literal["live", "demo"] | None = Query(None, description="live = real odds, demo = simulated; omit for both"),
     session: Session = Depends(get_session),
 ):
-    rows = list_opportunities(session, min_roi=min_roi, sport_key=sport_key, max_age_seconds=max_age_seconds)
+    if source == "demo" and not settings.DEMO_MODE:
+        return []  # leftover demo rows from an earlier run must not be served as if current
+    rows = list_opportunities(
+        session,
+        min_roi=min_roi,
+        sport_key=sport_key,
+        max_age_seconds=max_age_seconds,
+        provider=PROVIDER_FOR_SOURCE[source] if source else None,
+    )
     legs = _legs_by_opportunity(session, [opp.id for (opp, _, _) in rows])
     return [_build_opportunity_out(opp, market, event, legs.get(opp.id)) for (opp, market, event) in rows]
 

@@ -129,9 +129,17 @@ def upsert_opportunity(
     session.refresh(opp)
     return opp
 
-def list_opportunities(session: Session, min_roi: float, sport_key: str | None, max_age_seconds: int | None):
+def list_opportunities(
+    session: Session,
+    min_roi: float,
+    sport_key: str | None,
+    max_age_seconds: int | None,
+    provider: str | None = None,
+):
     from .models import Market, Event
     stmt = select(Opportunity, Market, Event).join(Market, Opportunity.market_id == Market.id).join(Event, Market.event_id == Event.id)
+    if provider:
+        stmt = stmt.where(Event.provider == provider)
     if min_roi is not None:
         stmt = stmt.where(Opportunity.roi_percent >= float(min_roi))
     if sport_key:
