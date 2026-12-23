@@ -84,6 +84,8 @@ class OddsProvider:
                         continue
 
                     dec = ensure_decimal(price)
+                    if dec <= 1.0:
+                        continue  # invalid price (0, negative, <= evens-minus-one); would break 1/odds math
 
                     # For MVP moneyline, create stable outcome_key: home/away/draw
                     lname = str(name).strip()

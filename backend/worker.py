@@ -135,7 +135,7 @@ def compute_arbs_once() -> None:
                 continue
 
             time_diff = abs((home_quote.updated_at - away_quote.updated_at).total_seconds())
-            if time_diff > 180:
+            if time_diff > settings.MAX_QUOTE_SKEW_SECONDS:
                 _delete_opportunity_for_market(session, market.id)
                 continue
 

@@ -7,6 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlmodel import Session, select
 
 from .db import engine, init_db
+from .settings import settings
 from .crud import list_opportunities, get_opportunity_detail
 from .schemas import OpportunityOut, OpportunityDetailOut, OpportunityLegOut, CalcStakesIn, CalcStakesOut
 from .arb_math import calc_stakes
@@ -86,6 +87,15 @@ def _legs_by_opportunity(session: Session, opp_ids: list[uuid.UUID]) -> dict[uui
 @app.get("/health")
 def health():
     return {"ok": True}
+
+
+@app.get("/meta")
+def meta():
+    """Timing config the UI needs to judge freshness without hardcoding it."""
+    return {
+        "poll_interval_seconds": settings.POLL_INTERVAL_SECONDS,
+        "fresh_window_seconds": settings.effective_quote_age_seconds,
+    }
 
 
 @app.get("/opportunities", response_model=list[OpportunityOut])

@@ -14,6 +14,9 @@ class Settings(BaseSettings):
 
     POLL_INTERVAL_SECONDS: int = 30
     MAX_QUOTE_AGE_SECONDS: int = 45
+    # Max gap between the two best legs' last-seen times. A leg that missed a poll
+    # (gap >= poll interval) is rejected when this is lower than POLL_INTERVAL_SECONDS.
+    MAX_QUOTE_SKEW_SECONDS: int = 180
     MIN_ROI_PERCENT: float = 0.0  # storage floor; the UI slider does the user-facing filtering
 
     @property
