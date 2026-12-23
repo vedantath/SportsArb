@@ -16,4 +16,11 @@ class Settings(BaseSettings):
     MAX_QUOTE_AGE_SECONDS: int = 45
     MIN_ROI_PERCENT: float = 0.5
 
+    @property
+    def effective_quote_age_seconds(self) -> int:
+        """Quotes are only refreshed once per poll, so the freshness window
+        must outlast the poll interval (plus a small buffer) or every quote
+        goes stale between polls and all opportunities get deleted."""
+        return max(self.MAX_QUOTE_AGE_SECONDS, self.POLL_INTERVAL_SECONDS + 30)
+
 settings = Settings()

@@ -79,7 +79,7 @@ def _delete_opportunity_for_market(session: Session, market_id):
         
 
 def compute_arbs_once() -> None:
-    max_age = settings.MAX_QUOTE_AGE_SECONDS
+    max_age = settings.effective_quote_age_seconds
     min_roi = settings.MIN_ROI_PERCENT
 
     with Session(engine) as session:
@@ -160,6 +160,12 @@ def main():
         print("ERROR: ODDS_API_KEY is empty. Set it in backend/.env")
         return
 
+    if settings.MAX_QUOTE_AGE_SECONDS < settings.POLL_INTERVAL_SECONDS + 30:
+        print(
+            f"[worker] WARNING: MAX_QUOTE_AGE_SECONDS={settings.MAX_QUOTE_AGE_SECONDS} is shorter than "
+            f"POLL_INTERVAL_SECONDS={settings.POLL_INTERVAL_SECONDS}; using effective window "
+            f"{settings.effective_quote_age_seconds}s"
+        )
     print("[worker] starting... poll=", settings.POLL_INTERVAL_SECONDS, "s")
     while True:
         try:
